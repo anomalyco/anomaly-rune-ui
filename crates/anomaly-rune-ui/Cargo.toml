@@ -1,0 +1,23 @@
+[package]
+name = "anomaly-rune-ui"
+description = "Anomaly's shared, alpha UI layer on Rune: theme, keycaps, settings, modals, ⌘K palette, permissions and about panes."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "anomaly_rune_ui"
+
+[dependencies]
+rune = { workspace = true }
+rune-headless = { workspace = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }
+
+[dev-dependencies]
+rune = { workspace = true, default-features = true }
+
+[lints]
+workspace = true

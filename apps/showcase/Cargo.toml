@@ -1,0 +1,21 @@
+[package]
+name = "anomaly-showcase"
+description = "Anomaly Studio: a fake Anomaly desktop utility that shows every anomaly-rune-ui component in place."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "anomaly-showcase"
+path = "src/main.rs"
+
+[dependencies]
+anomaly-rune-ui = { workspace = true }
+rune = { workspace = true, default-features = true }
+rune-kit = { workspace = true }
+rune-theme-opencode = { workspace = true }
+
+[lints]
+workspace = true

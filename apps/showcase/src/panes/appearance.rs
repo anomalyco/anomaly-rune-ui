@@ -1,0 +1,180 @@
+//! Appearance: surfaces and their elevation, borders and radii, the type ramp, status colours,
+//! buttons and callouts, side by side so contrast and border crispness can be judged in light
+//! and dark at every density.
+
+use anomaly_rune_ui::{Paint, SettingsRow, SettingsSection, Tone, page};
+use rune::{Color, El, Shadow, TextStyle, col, el, row, text};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize};
+
+pub fn render(p: Paint) -> El {
+    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), actions(p)])
+}
+
+/// A tile on a surface: its name and token, bottom left.
+fn tile(p: Paint, key: &str, name: &str, token: &str, fill: Color, shadows: &[Shadow]) -> El {
+    let mut tile = col()
+        .key(key.to_owned())
+        .grow(1.0)
+        .w(0.0)
+        .h(96.0)
+        .padding(12.0)
+        .gap(2.0)
+        .justify_end()
+        .radius(p.m.radii.lg)
+        .continuous_corners()
+        .fill(fill)
+        .child(text(name.to_owned()).key("name").font(p.strong()).color(p.text()))
+        .child(text(token.to_owned()).key("token").font(p.mono()).color(p.faint()));
+    for shadow in p.k.shadow_layers(shadows) {
+        tile = tile.box_shadow(shadow);
+    }
+    tile
+}
+
+fn surfaces(p: Paint) -> El {
+    let c = &p.k.c;
+    let e = &p.k.elevation;
+    let tiles = row()
+        .key("tiles")
+        .w_full()
+        .padding(p.m.row_px)
+        .gap(12.0)
+        .fill(c.bg_deep)
+        .child(tile(p, "tile-window", "Window", "bg_deep", c.bg_deep, &[]))
+        .child(tile(p, "tile-card", "Card", "raised", c.bg_base, &e.raised))
+        .child(tile(p, "tile-floating", "Floating", "floating", c.bg_base, &e.floating))
+        .child(tile(p, "tile-overlay", "Overlay", "overlay", c.surface_raised, &e.overlay));
+    SettingsSection::new("surfaces", "Surfaces").caption(p, "On the window's deepest fill").row(tiles).build(p)
+}
+
+fn borders(p: Paint) -> El {
+    let c = &p.k.c;
+    let r = p.m.radii;
+    let radius = |name: &str, value: f32| {
+        col()
+            .key(format!("radius-{name}"))
+            .gap(6.0)
+            .items_center()
+            .child(el().key("swatch").size(40.0, 40.0).radius(value).continuous_corners().fill(c.layer_02).border(p.hair, c.border_base))
+            .child(text(format!("{name} {value}")).key("label").font(p.tabular(p.meta())).color(p.muted()))
+    };
+    let line = |name: &str, color: Color| {
+        col()
+            .key(format!("border-{name}"))
+            .gap(6.0)
+            .grow(1.0)
+            .w(0.0)
+            .child(el().key("swatch").h(40.0).radius(r.md).continuous_corners().fill(c.bg_base).border(p.hair, color))
+            .child(text(name.to_owned()).key("label").font(p.mono()).color(p.muted()))
+    };
+    let radii = row()
+        .key("radii")
+        .w_full()
+        .px(p.m.row_px)
+        .py(16.0)
+        .gap(16.0)
+        .child(radius("xs", r.xs))
+        .child(radius("sm", r.sm))
+        .child(radius("md", r.md))
+        .child(radius("lg", r.lg))
+        .child(radius("xl", r.xl));
+    let lines = row()
+        .key("lines")
+        .w_full()
+        .px(p.m.row_px)
+        .py(16.0)
+        .gap(12.0)
+        .child(line("border_muted", c.border_muted))
+        .child(line("border_base", c.border_base))
+        .child(line("border_strong", c.border_strong))
+        .child(line("border_focus", c.border_focus));
+    SettingsSection::new("borders", "Radii and borders")
+        .caption(p, format!("{} profile · {:.1} pt hairline", p.profile.label(), p.hair))
+        .row(radii)
+        .row(lines)
+        .build(p)
+}
+
+fn typography(p: Paint) -> El {
+    let sample = |key: &str, role: &str, style: TextStyle, color: Color, copy: &str| {
+        let spec = format!("{role} · {}/{}/{}", style.size, style.weight, style.line_height);
+        SettingsRow::new(key.to_owned(), spec)
+            .control(text(copy.to_owned()).key("sample").font(style).color(color).truncate())
+            .build(p)
+    };
+    SettingsSection::new("type", "Type")
+        .rows([
+            sample("type-headline", "Headline", p.headline(), p.text(), "Quarterly review"),
+            sample("type-display", "Display", p.display(), p.text(), "Atlas workspace"),
+            sample("type-title", "Title", p.title(), p.text(), "Pane and modal titles"),
+            sample("type-label", "Label", p.label(), p.muted(), "Section labels"),
+            sample("type-row", "Row", p.row_title(), p.text(), "Row titles and menus"),
+            sample("type-description", "Description", p.description(), p.muted(), "What a setting does"),
+            sample("type-meta", "Meta", p.meta(), p.faint(), "Captions and stamps"),
+            sample("type-mono", "Mono", p.mono(), p.text(), "anomaly-rune-ui 0.0.1"),
+        ])
+        .build(p)
+}
+
+fn status(p: Paint) -> El {
+    let badges = row()
+        .key("badges")
+        .gap(8.0)
+        .center_y()
+        .child(Badge::new("Neutral").build(p.k))
+        .child(Badge::new("Accent").variant(BadgeVariant::Accent).build(p.k))
+        .child(Badge::new("Success").variant(BadgeVariant::Success).build(p.k))
+        .child(Badge::new("Warning").variant(BadgeVariant::Warning).build(p.k))
+        .child(Badge::new("Danger").variant(BadgeVariant::Danger).build(p.k));
+    let dot = |key: &str, tone: Tone, copy: &str| {
+        row().key(key.to_owned()).gap(6.0).center_y().child(p.dot(tone)).child(text(copy.to_owned()).font(p.tag()).color(p.tone(tone)))
+    };
+    let dots = row()
+        .key("dots")
+        .gap(14.0)
+        .center_y()
+        .child(dot("dot-success", Tone::Success, "Connected"))
+        .child(dot("dot-warning", Tone::Warning, "Waiting"))
+        .child(dot("dot-danger", Tone::Danger, "Failed"))
+        .child(row().key("dot-live").gap(6.0).center_y().child(p.pulsing_dot(Tone::Accent)).child(text("Live").font(p.tag()).color(p.accent())));
+    SettingsSection::new("status", "Status")
+        .row(SettingsRow::new("badges-row", "Badges").control(badges).build(p))
+        .row(SettingsRow::new("dots-row", "Status dots").control(dots).build(p))
+        .row(SettingsRow::new("lines-row", "Status lines").status("Synced 2 minutes ago", Tone::Success).build(p))
+        .row(SettingsRow::new("problem-row", "Problem lines").problem("The folder can't be reached.").build(p))
+        .build(p)
+}
+
+fn actions(p: Paint) -> El {
+    let button = |key: &str, label: &str, variant: ButtonVariant, disabled: bool| {
+        Button::new(label)
+            .variant(variant)
+            .control_size(ControlSize::Large)
+            .disabled(disabled)
+            .build(p.k)
+            .px(12.0)
+            .radius(p.m.radii.md)
+            .key(key.to_owned())
+    };
+    let buttons = row()
+        .key("buttons")
+        .w_full()
+        .px(p.m.row_px)
+        .py(14.0)
+        .gap(8.0)
+        .center_y()
+        .flex_wrap()
+        .child(button("button-contrast", "Save", ButtonVariant::Contrast, false))
+        .child(button("button-neutral", "Cancel", ButtonVariant::Neutral, false))
+        .child(button("button-ghost", "Customize…", ButtonVariant::GhostMuted, false))
+        .child(button("button-danger", "Delete", ButtonVariant::Danger, false))
+        .child(button("button-disabled", "Disabled", ButtonVariant::Neutral, true));
+    let callouts = col()
+        .key("callouts")
+        .gap(8.0)
+        .child(Callout::info().title("Sync is catching up").description("12 files are still uploading.").build(p.k))
+        .child(Callout::warning().title("Beta channel").description("Builds arrive a week or two early and may be rough.").build(p.k))
+        .child(Callout::success().title("All set").description("Every permission Anomaly Studio needs is granted.").build(p.k))
+        .child(Callout::danger().title("Can't reach the vault").description("Check your connection and try again.").build(p.k));
+    SettingsSection::new("actions", "Buttons and callouts").row(buttons).below(callouts).build(p)
+}

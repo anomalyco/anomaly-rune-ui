@@ -1,0 +1,121 @@
+# anomaly-rune-ui
+
+> **Alpha, internal.** Git-pinned only and never published to crates.io. APIs break freely
+> between revs while the kit settles. Pin a rev; don't depend on a branch.
+
+Anomaly's shared UI layer on [Rune](https://github.com/anomalyco/rune). It takes the pieces
+Hex, Spaceman and Deadbolt each built for themselves (settings rows, 3D keycaps, the shortcut
+recorder, modals, the ⌘K palette, permission rows, the About pane), unifies them, and gives
+them one theme. The result is that every Anomaly app draws borders, radii, spacing and type
+the same way.
+
+It's plain Rust on `rune`, `rune-headless` and `rune-kit`, with `rune-theme-opencode` as the
+base palette. There are no token files, exporters or code generation.
+
+## Run the showcase
+
+```sh
+cargo run -p anomaly-showcase
+```
+
+**Anomaly Studio** is a fake desktop utility that puts every component where a real app would:
+
+| Pane | What it shows |
+| --- | --- |
+| General | Settings cards with icons, switches, segmented controls, a select, description, status and problem lines, and rows with no control |
+| Shortcuts | A clickable strip of 3D keycaps that sink on a spring (modifiers latch), and inline and field recorders with real key capture and reserved-chord conflicts |
+| Appearance | Surfaces and elevation, radii and borders, the type ramp, status badges and dots, buttons and callouts |
+| Permissions | Microphone, Accessibility, Screen Recording and Notifications, each moving Required → Needs restart → Granted |
+| Modals | Narrow confirmation, medium form and wide reference modals, over a content-inset or full-window scrim |
+| About | App mark, version and build, an update check (Up to date → Checking → Update available), and links |
+
+- **⌘K** (Ctrl+K off macOS), or the sidebar's Quick Jump pill, opens the palette from any pane. It
+  fuzzy-searches panes, appearance, density, modals and actions; ↑↓ move, ↵ runs, Esc closes.
+- **⌘1–⌘6** switch panes.
+- The sidebar's foot switches **Light/Dark** and the **density profile** live.
+
+Debug builds include Rune's headless tooling, so you can render snapshots without a display:
+
+```sh
+cargo build -p anomaly-showcase
+./target/debug/anomaly-showcase --list-scenes
+./target/debug/anomaly-showcase --snap palette.png --scene palette --settle
+```
+
+## Use it in an app
+
+```toml
+[dependencies]
+anomaly-rune-ui = { git = "https://github.com/anomalyco/anomaly-rune-ui", rev = "<rev>" }
+```
+
+Copy the `[patch.crates-io]` table from this repo's root `Cargo.toml`. Rune's vendored winit,
+wgpu-hal, naga and AccessKit patches have to match the Rune rev this crate pins.
+
+```rust
+use anomaly_rune_ui::{DensityProfile, Paint, SettingsRow, SettingsSection, page};
+
+fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
+    let p = Paint::new(cx.system_dark(), DensityProfile::Utility, cx.env().scale);
+    let startup = SettingsSection::new("startup", "Startup").row(
+        SettingsRow::new("login", "Launch at login")
+            .description("Start when you log in.")
+            .switch(p, s.launch_at_login)
+            .build(p)
+            .on_press(|s: &mut State| s.launch_at_login = !s.launch_at_login),
+    );
+    page(p, "general", [startup.build(p)])
+}
+```
+
+## Architecture
+
+```
+crates/anomaly-rune-ui/src/
+  theme.rs             Paint, Metrics, density profiles, the cached Kit, tones, dots, surfaces
+  settings.rs          SettingsRow / Card / Section / Shell, NavItem, select, page
+  keycaps.rs           3D keycaps, trays and chords
+  shortcut_recorder.rs Inline and field recorders over rune-headless's capture state
+  modal.rs             ModalPanel at three widths, modal_sheet, ScrimBounds
+  palette.rs           ⌘K: PaletteState, CommandPalette, palette_trigger
+  palette/rank.rs      The tiered fuzzy ranker with match indices
+  permissions.rs       PermissionStatus, PermissionRow, PermissionChecklist
+  about.rs             AboutPane, UpdateStatus, Channel, app_mark
+apps/showcase/         Anomaly Studio (binary `anomaly-showcase`)
+```
+
+**Paint** is the one value a view passes around. It holds the `rune_kit::Kit`, the profile's
+`Metrics`, the hairline width for the display scale, and the role fonts and colours (`p.text()`,
+`p.muted()`, `p.row_title()`, `p.meta()`, `p.tone(Tone::Success)`, …). Components take `Paint`
+rather than a raw `Kit`, so a density or appearance change reaches every one of them.
+
+**The kit** is `rune_theme_opencode::kit(dark)` with Anomaly's overrides applied in Rust: the
+profile's radii and segment padding, label-sized segments, and Escape closing popovers wherever
+focus is. It's built once per (appearance, profile, colour space) and cached in a static.
+
+**Density profiles** come from the apps that proved them:
+
+| Profile | From | Gutter | Row | Sidebar | Radii xs/sm/md/lg/xl |
+| --- | --- | --- | --- | --- | --- |
+| Utility | Hex, Spaceman | 32 | 48 | 220 | 2/4/6/8/10 |
+| Vault | Deadbolt | 28 | 40 | 208 | 2/5/7/10/14 |
+| Workspace | larger windows | 40 | 52 | 236 | 2/5/7/10/12 |
+
+Their invariants (ascending radii, compact < plain < described row heights, a medium modal
+clearing the sidebar at the smallest window, a key tray fitting a row) are
+checked at compile time with `const _: () = assert!(..)`, and the unit tests cover the rest.
+
+**Behaviour with modes** is a state machine with explicit phases, not loose booleans. The shortcut
+recorder reuses `rune_headless::ShortcutRecorderState` and adds an Idle/Listening/Refused phase
+and reserved chords. The palette's state owns its query, highlighted row and recent commands, and
+returns a `PaletteKey` from each key event, which the caller acts on.
+
+## Develop
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Library rules: `#![forbid(unsafe_code)]`, no `unwrap` or `expect` outside tests, every source
+file under 600 lines, tests in sibling `*_tests.rs` files, and curated re-exports in `lib.rs`.
