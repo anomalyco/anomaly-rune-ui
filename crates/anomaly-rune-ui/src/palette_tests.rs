@@ -200,7 +200,40 @@ fn highlight_merges_adjacent_characters_into_byte_spans() {
 }
 
 #[test]
-fn rows_are_concentric_with_the_card() {
-    let (radius, pad) = (RADIUS, PAD);
+fn rows_are_concentric_with_the_frame() {
+    let (radius, pad) = (FRAME_RADIUS, PAD);
     assert_eq!(ROW_RADIUS, radius - pad);
+}
+
+#[test]
+fn the_query_and_row_titles_share_one_rail() {
+    // Frame inset, the row's own inset, the icon column and its gap.
+    assert_eq!(TITLE_RAIL, PAD + 10.0 + 16.0 + 10.0);
+}
+
+#[test]
+fn matched_letters_are_heavier_than_the_title() {
+    let spans = highlight("General", &[0, 1], rune::Color::WHITE);
+    let title_weight = crate::theme::Paint::new(true, crate::DensityProfile::Utility, 2.0).row_title().weight;
+    assert!(spans.iter().all(|s| s.weight.is_some_and(|w| w > title_weight)));
+}
+
+#[test]
+fn every_palette_part_mounts_without_animation() {
+    let all = items();
+    let mut state = PaletteState::default();
+    state.open();
+    let p = crate::theme::Paint::new(false, crate::DensityProfile::Utility, 2.0);
+    let mut layer = Vec::new();
+    CommandPalette::new(&state, all, |s: &mut PaletteState| s, |_: &mut PaletteState, _: &str, _: &mut rune::Tx| {})
+        .mount(p, &mut layer);
+    assert_eq!(layer.len(), 2, "a scrim and the frame's layer");
+}
+
+#[test]
+fn only_a_list_taller_than_the_frame_fades_at_its_foot() {
+    // A drill-down step of three rows fits; the root list of sixteen with four groups does not.
+    assert!(list_height(3, 0) < ROWS_MAX_H);
+    assert!(list_height(16, 4) > ROWS_MAX_H);
+    assert_eq!(list_height(1, 0), 2.0 * PAD + ROW_H);
 }

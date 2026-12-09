@@ -1,12 +1,12 @@
-//! Modals: launch the three widths over either scrim (`ContentInset` scopes isolation to the
-//! panel so the sidebar stays genuinely live!), with alertdialog confirmation and focus return.
+//! Modals: the three widths over either scrim. The content-inset scrim scopes the modal to the
+//! panel, so the sidebar beside it stays live.
 
 use anomaly_rune_ui::{
-    ModalPanel, ModalSheet, ModalWidth, Paint, ScrimBounds, SettingsCard, SettingsRow,
-    SettingsSection, Toast, page,
+    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, ScrimBounds, SettingsRow, SettingsSection, Toast, keycaps,
+    page,
 };
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, SegmentedControl, TextInput};
+use rune::{Color, El, Shadow, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, TextInput};
 use rune_theme_opencode::icons;
 
 use crate::state::{ModalKind, PRIMARY, Studio};
@@ -24,21 +24,21 @@ pub fn render(s: &Studio, p: Paint) -> El {
         .row(
             SettingsRow::new("confirm", "Confirmation")
                 .icon(&icons::CIRCLE_EXCLAMATION)
-                .description("Narrow · 460. Alert dialog; outside clicks won't dismiss.")
+                .description("Narrow. Asks before signing out; a press outside won't close it.")
                 .control(open(ModalKind::Confirm))
                 .build(p),
         )
         .row(
             SettingsRow::new("form", "Form")
                 .icon(&icons::EDIT)
-                .description("Medium · 560. A card of fields with focus shield on empty clicks.")
+                .description("Medium. Renames a workspace.")
                 .control(open(ModalKind::Form))
                 .build(p),
         )
         .row(
             SettingsRow::new("reference", "Reference")
                 .icon(&rune_kit::glyphs::KEYBOARD)
-                .description("Wide · 640. Two columns of shortcuts.")
+                .description("Wide. Two columns of shortcuts.")
                 .control(open(ModalKind::Reference))
                 .build(p),
         );
@@ -53,7 +53,7 @@ pub fn render(s: &Studio, p: Paint) -> El {
         SettingsRow::new("scrim-row", "Covers")
             .icon(&icons::LAYOUT_LEFT_PARTIAL)
             .description(match s.scrim {
-                ScrimBounds::ContentInset => "The pane only: the sidebar stays visible and interactive.",
+                ScrimBounds::ContentInset => "The pane only. The sidebar stays usable.",
                 ScrimBounds::Window => "The whole window, sidebar included.",
             })
             .control(scrim)
@@ -79,12 +79,63 @@ pub fn mount(s: &Studio, p: Paint, layer: &mut Vec<El>) {
         .click_outside(kind != ModalKind::Confirm)
         .focus_return(kind.trigger_key())
         .on_close(close)
-        .mount(p, layer);
+        .mount(p, layer)
+}
+
+/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
+fn tint(p: Paint, dark: f32, light: f32) -> Color {
+    if p.dark() { p.k.light(dark) } else { p.k.dark_a(light) }
+}
+
+/// A recessed well for content inside a modal: a step into the panel rather than a card raised
+/// off it, so it reads the same over either appearance.
+fn well(p: Paint, key: &str) -> El {
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .radius(p.m.radii.lg)
+        .continuous_corners()
+        .fill(tint(p, 0.035, 0.025))
+        .box_shadow(Shadow { spread: 0.5, color: tint(p, 0.06, 0.06), inset: true, ..Shadow::default() })
+}
+
+fn separator(p: Paint, key: String) -> El {
+    el().key(key).h(p.hair.max(0.5)).mx(p.m.row_px).fill(tint(p, 0.06, 0.06)).a11y_hidden()
 }
 
 fn confirm(p: Paint) -> El {
+    let c = &p.k.c;
+    let account = row()
+        .key("account")
+        .w_full()
+        .px(p.m.row_px)
+        .py(12.0)
+        .gap(12.0)
+        .center_y()
+        .child(
+            row()
+                .key("avatar")
+                .size(32.0, 32.0)
+                .radius(16.0)
+                .center()
+                .fill(c.layer_03)
+                .child(text("ML").font(p.tag()).color(p.muted()))
+                .a11y_hidden(),
+        )
+        .child(
+            col()
+                .key("who")
+                .grow(1.0)
+                .shrink()
+                .min_w(0.0)
+                .gap(2.0)
+                .child(text("Morgan Lee").font(p.strong()).color(p.text()).truncate())
+                .child(text("morgan@example.com").font(p.description()).color(p.muted()).truncate()),
+        )
+        .child(text("3 drafts kept").key("drafts").font(p.tabular(p.description())).color(p.faint()));
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
-        .description("You'll stay signed in on your other devices. Drafts on this Mac are kept.")
+        .description("Your other devices stay signed in. Drafts stay on this Mac.")
+        .body(well(p, "account-well").child(account))
         .button(
             Button::new("Cancel")
                 .variant(ButtonVariant::Neutral)
@@ -99,7 +150,7 @@ fn confirm(p: Paint) -> El {
                 .control_size(ControlSize::Large)
                 .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
                     s.modal = None;
-                    s.toast(Toast::warning("Signed out (demo)").description("Your local drafts are untouched."), tx);
+                    s.toast(Toast::warning("Signed out").description("Drafts on this Mac are kept."), tx);
                 })
                 .build(p.k)
                 .key("sign-out"),
@@ -109,40 +160,39 @@ fn confirm(p: Paint) -> El {
 
 fn form(s: &Studio, p: Paint) -> El {
     let f = &s.form;
-    let field = |key: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut rune::TextEdit| {
-        TextInput::new(edit)
+    let field = |key: &str, label: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut rune::TextEdit| {
+        let input = TextInput::new(edit)
+            .large()
             .placeholder(placeholder.to_owned())
-            .width(Some(260.0))
+            .label(label.to_owned())
+            .width(None)
             .on_edit(access)
             .build(p.k)
+            .key(format!("{key}-field"));
+        col()
             .key(key.to_owned())
+            .w_full()
+            .gap(6.0)
+            .child(text(label.to_owned()).key("label").font(p.label()).color(p.muted()).a11y_hidden())
+            .child(input)
     };
-    let card = SettingsCard::new("form-card")
-        .row(
-            SettingsRow::new("name-row", "Name")
-                .control(field("name-field", &f.name, "Workspace name", |s| &mut s.form.name))
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("note-row", "Description")
-                .control(field("note-field", &f.note, "Optional", |s| &mut s.form.note))
-                .build(p),
-        )
-        .row(
-            SettingsRow::new("notify-row", "Tell collaborators")
-                .description("They'll see the new name next time they open it.")
-                .switch(f.notify, |s: &mut Studio, on| s.form.notify = on)
-                .build(p),
-        );
+    let fields = col()
+        .key("form-fields")
+        .w_full()
+        .px(p.m.row_px)
+        .gap(14.0)
+        .child(field("name", "Name", &f.name, "Workspace name", |s| &mut s.form.name))
+        .child(field("note", "Description", &f.note, "Optional", |s| &mut s.form.note));
+    let notify = well(p, "notify-well").child(
+        SettingsRow::new("notify-row", "Tell collaborators")
+            .description("They see the new name the next time they open it.")
+            .switch(f.notify, |s: &mut Studio, on| s.form.notify = on)
+            .build(p),
+    );
     let empty = f.name.text.trim().is_empty();
     ModalPanel::new("form-modal", "Rename workspace", ModalWidth::Medium)
-        .body(card.build(p))
-        .footer_lead(
-            text("Names are visible to everyone in the workspace.")
-                .font(p.description())
-                .color(p.faint())
-                .wrap(),
-        )
+        .body(fields)
+        .body(notify)
         .button(
             Button::new("Cancel")
                 .variant(ButtonVariant::Neutral)
@@ -169,24 +219,34 @@ fn form(s: &Studio, p: Paint) -> El {
 
 fn reference(p: Paint) -> El {
     let column = |key: &str, title: &str, entries: &[(&str, &[&str])]| {
-        let rows = entries.iter().enumerate().map(|(index, (label, keys))| {
-            row()
-                .key(format!("{key}-{index}"))
-                .h(p.m.row_h_compact + 8.0)
-                .px(p.m.row_px)
-                .gap(12.0)
-                .center_y()
-                .justify_between()
-                .child(text((*label).to_owned()).font(p.row_title()).color(p.text()))
-                .child(Keybind::new(keys).build(p.k))
-        });
+        let mut list = well(p, "list");
+        for (index, (label, keys)) in entries.iter().enumerate() {
+            if index > 0 {
+                list = list.child(separator(p, format!("sep{index}")));
+            }
+            let legends: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+            list = list.child(
+                row()
+                    .key(format!("{key}-{index}"))
+                    .role("group")
+                    .label(format!("{label}: {}", keys.join(" ")))
+                    .h(KeySize::Small.tray_h() + 12.0)
+                    .pl(p.m.row_px)
+                    .pr(6.0)
+                    .gap(12.0)
+                    .center_y()
+                    .justify_between()
+                    .child(text((*label).to_owned()).font(p.row_title()).color(p.text()).truncate().a11y_hidden())
+                    .child(keycaps(p, "keys", KeySize::Small, &legends).a11y_hidden()),
+            );
+        }
         col()
             .key(key.to_owned())
             .grow(1.0)
             .w(0.0)
             .gap(p.m.label_gap)
             .child(p.section_label(title).mx(p.m.row_px))
-            .child(SettingsCard::new("card").rows(rows).build(p))
+            .child(list)
     };
     let body = row()
         .key("reference-columns")
@@ -214,7 +274,6 @@ fn reference(p: Paint) -> El {
         ));
     ModalPanel::new("reference-modal", "Keyboard shortcuts", ModalWidth::Wide)
         .body(body)
-        .footer_lead(text("Press Esc to close.").font(p.description()).color(p.faint()))
         .button(
             Button::new("Done")
                 .variant(ButtonVariant::Contrast)
@@ -225,3 +284,4 @@ fn reference(p: Paint) -> El {
         )
         .build(p)
 }
+
