@@ -3,33 +3,37 @@
 
 use std::sync::OnceLock;
 
+use anomaly_rune_ui::keycaps::tray_empty;
 use anomaly_rune_ui::{
-    Held, KeySize, Paint, Reserved, SettingsRow, SettingsSection, ShortcutRecorder, keycap, page,
-    tray, tray_held,
+    Held, KEYS, KeySize, Paint, Reserved, SettingsRow, SettingsSection, ShortcutRecorder, keycap, page, tray, tray_held,
 };
-use rune::{Drag, El, Phase, Tx, row, text};
+use rune::{Drag, El, Phase, Tx, row};
 
 use crate::state::{CAPTURE, DICTATION, STRIP, Studio, VAULT};
 
+/// A space bar three keys wide, and a return key half again as wide as a letter, as on a
+/// keyboard's bottom row.
+const STRIP_SIZE: KeySize = KeySize::Large;
+const SPACE_W: f32 = 3.0 * STRIP_SIZE.min_width() + 2.0 * KEYS.gap;
+const RETURN_W: f32 = 1.5 * STRIP_SIZE.min_width();
+
 pub fn render(s: &Studio, p: Paint) -> El {
     let hi = |key: &str| s.search.is_highlighted(key);
-    let keyboard = SettingsSection::new("keyboard", "Keyboard")
-        .caption("Press, hold, or Tab + Space")
-        .row(strip(s, p))
-        .row(
-            SettingsRow::new("latched", "Latched chord")
-                .description("Modifiers stay down until you press them again.")
-                .control(latched(s, p))
-                .build(p),
-        );
+    let keyboard = SettingsSection::new("keyboard", "Keyboard").caption("Click or hold a key").row(strip(s, p)).row(
+        SettingsRow::new("latched", "Current chord")
+            .description("Modifiers stay down until you click them again.")
+            .control(latched(s, p))
+            .build(p),
+    );
 
     let k = &s.shortcuts;
-    let dictation = ShortcutRecorder::new("dictation-recorder", &k.dictation, |s: &mut Studio| &mut s.shortcuts.dictation)
-        .label("Toggle dictation")
-        .reserved(reserved(s, 0))
-        .reset_to_spec(DICTATION)
-        .on_change(|_, _, _| Ok(()))
-        .build(p);
+    let dictation =
+        ShortcutRecorder::new("dictation-recorder", &k.dictation, |s: &mut Studio| &mut s.shortcuts.dictation)
+            .label("Toggle dictation")
+            .reserved(reserved(s, 0))
+            .reset_to_spec(DICTATION)
+            .on_change(|_, _, _| Ok(()))
+            .build(p);
     let capture = ShortcutRecorder::new("capture-recorder", &k.capture, |s: &mut Studio| &mut s.shortcuts.capture)
         .label("Capture screenshot")
         .reserved(reserved(s, 1))
@@ -38,11 +42,7 @@ pub fn render(s: &Studio, p: Paint) -> El {
         .on_change(|_, _, _| Ok(()))
         .build(p);
     let global = SettingsSection::new("global", "Global shortcuts")
-        .caption(if cfg!(target_os = "macos") {
-            "Try ⌘K or ⇧⌘4 for a conflict"
-        } else {
-            "Try Ctrl+K or Ctrl+Shift+4 for a conflict"
-        })
+        .caption(if cfg!(target_os = "macos") { "Try ⌘K for a conflict" } else { "Try Ctrl+K for a conflict" })
         .row(
             SettingsRow::new("dictation", "Toggle dictation")
                 .icon(&rune_theme_opencode::icons::WAVEFORM)
@@ -67,16 +67,14 @@ pub fn render(s: &Studio, p: Paint) -> El {
         .reset_to_spec(VAULT)
         .on_change(|_, _, _| Ok(()))
         .build(p);
-    let field = SettingsSection::new("field", "Field layout")
-        .caption("Problems show under the field")
-        .row(
-            SettingsRow::new("vault", "Open vault")
-                .icon(&rune_theme_opencode::icons::LOCK)
-                .highlighted(hi("vault"))
-                .description("From anywhere, with the vault locked or not.")
-                .control(vault)
-                .build(p),
-        );
+    let field = SettingsSection::new("field", "Field layout").row(
+        SettingsRow::new("vault", "Open vault")
+            .icon(&rune_theme_opencode::icons::LOCK)
+            .highlighted(hi("vault"))
+            .description("Works even when the vault is locked.")
+            .control(vault)
+            .build(p),
+    );
 
     page(p, "shortcuts", [keyboard.build(p), global.build(p), field.build(p)])
 }
@@ -109,17 +107,23 @@ fn reserved(s: &Studio, except: usize) -> Reserved {
 
 fn down(s: &Studio, index: usize) -> bool {
     let k = &s.shortcuts;
-    k.held == Some(index) || (index < k.latched.len() && k.latched[index])
+    k.held == Some(index) || k.latched.get(index).copied().unwrap_or(false)
 }
 
 fn strip(s: &Studio, p: Paint) -> El {
     let keys = STRIP.iter().enumerate().map(|(index, key)| {
-        keycap(p, format!("strip-{}", key.id), key.legend, KeySize::Large, down(s, index))
+        let cap = keycap(p, format!("strip-{}", key.id), key.legend, STRIP_SIZE, down(s, index))
+            .radius(STRIP_SIZE.cap_radius())
             .role("button")
             .focusable(true)
             .focus_ring(2.0, 1.0, p.k.c.border_focus)
             .on_press(move |s: &mut Studio| toggle_strip(s, index))
-            .on_drag(move |s: &mut Studio, d: &mut Drag, _: &mut Tx| press(s, index, d.phase))
+            .on_drag(move |s: &mut Studio, d: &mut Drag, _: &mut Tx| press(s, index, d.phase));
+        match key.id {
+            "space" => cap.min_w(SPACE_W),
+            "return" => cap.min_w(RETURN_W),
+            _ => cap,
+        }
     });
     row()
         .key("strip-row")
@@ -127,7 +131,7 @@ fn strip(s: &Studio, p: Paint) -> El {
         .px(p.m.row_px)
         .py(p.m.row_py + 8.0)
         .center_y()
-        .child(tray(p, "strip", KeySize::Large, keys))
+        .child(tray(p, "strip", STRIP_SIZE, keys))
 }
 
 fn toggle_strip(s: &mut Studio, index: usize) {
@@ -153,17 +157,13 @@ fn press(s: &mut Studio, index: usize, phase: Phase) {
 
 fn latched(s: &Studio, p: Paint) -> El {
     let k = &s.shortcuts;
-    let mut keys: Vec<Held> = STRIP
-        .iter()
-        .zip(k.latched)
-        .filter(|(_, on)| *on)
-        .map(|(key, _)| Held::new(key.id, key.legend, true))
-        .collect();
+    let mut keys: Vec<Held> =
+        STRIP.iter().zip(k.latched).filter(|(_, on)| *on).map(|(key, _)| Held::new(key.id, key.legend, true)).collect();
     if let Some(key) = k.last_key.and_then(|index| STRIP.get(index).map(|key| (index, key))) {
         keys.push(Held::new("key", key.1.legend, k.held == Some(key.0)));
     }
     if keys.is_empty() {
-        return text("Nothing held").key("latched-empty").font(p.row_title()).color(p.faint());
+        return tray_empty(p, "latched-empty", KeySize::Small, "Click a key");
     }
     tray_held(p, "latched-tray", KeySize::Small, &keys)
 }

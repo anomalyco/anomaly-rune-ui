@@ -135,3 +135,46 @@ fn held_keys_keep_modifiers_in_place_and_never_collide() {
     let ids: Vec<String> = held_keys(&multi, false).into_iter().map(|h| h.id).collect();
     assert_eq!(ids, ["key-0", "key"]);
 }
+
+#[test]
+fn chords_read_as_glyphs_or_joined_names() {
+    let glyphs: Vec<String> = ["⇧", "⌘", "K"].map(str::to_owned).to_vec();
+    let names: Vec<String> = ["Ctrl", "Shift", "K"].map(str::to_owned).to_vec();
+    assert_eq!(crate::keycaps::chord_text(&glyphs), "⇧⌘K");
+    assert_eq!(crate::keycaps::chord_text(&names), "Ctrl+Shift+K");
+    match Reserved::new().with_spec("mod+k", "Quick Jump").check(Some(&chord("mod+k"))) {
+        Err(ShortcutRejection::Message(message)) => {
+            assert_eq!(
+                message,
+                format!("{} is used by Quick Jump.", crate::keycaps::chord_text(&chord("mod+k").keycaps()))
+            );
+            assert!(!message.contains("CtrlK"), "names never run together: {message}");
+        }
+        other => panic!("refused with a message, got {other:?}"),
+    }
+}
+
+#[test]
+fn each_phase_shows_its_keys_sunk_only_while_held() {
+    assert_eq!(shown_keys(&RecorderPhase::Idle { keys: Vec::new() }), None);
+    assert_eq!(shown_keys(&RecorderPhase::Listening { held: Vec::new() }), None);
+    let keys: Vec<String> = ["⌘", "K"].map(str::to_owned).to_vec();
+    let idle = shown_keys(&RecorderPhase::Idle { keys: keys.clone() }).expect("a set chord shows");
+    assert!(idle.iter().all(|key| !key.down));
+    let held = shown_keys(&RecorderPhase::Listening { held: keys.clone() }).expect("held keys show");
+    assert!(held.iter().all(|key| key.down));
+    let refused = RecorderPhase::Refused { keys, message: "taken".to_owned() };
+    assert!(shown_keys(&refused).expect("a refused chord shows").iter().all(|key| !key.down));
+}
+
+#[test]
+fn only_the_control_caret_is_nudged_onto_the_face_centre() {
+    use crate::keycaps::KeySize;
+    for size in [KeySize::Small, KeySize::Large] {
+        let caret = size.legend_nudge("⌃");
+        assert!(caret > 1.0 && caret < 2.5, "{size:?} caret nudge {caret}");
+        for legend in ["⌘", "⌥", "⇧", "↩", "K", "Space", "Ctrl"] {
+            assert_eq!(size.legend_nudge(legend), 0.0, "{legend}");
+        }
+    }
+}
