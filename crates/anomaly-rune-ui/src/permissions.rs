@@ -10,8 +10,9 @@
 //! that changed ("1 of 4" → "2 of 4"). Nothing animates at rest.
 
 use rune::{Anim, Color, El, Icon, Transition, Tx, TxHandler, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
+use rune_kit::RollingText;
 
+use crate::button::{Button, ButtonSize, ButtonTone};
 use crate::motion::SWIFT;
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
@@ -20,12 +21,8 @@ use crate::theme::{Paint, Tone};
 const CHIP_GAP: f32 = 6.0;
 /// Between the status column and the action column.
 const RAIL_GAP: f32 = 16.0;
-/// A large push button's side padding (the kit's, set in `theme::build`).
-const BUTTON_PX: f32 = 12.0;
 /// Room for a button's ring and rounding beyond its measured label.
 const BUTTON_SLACK: f32 = 4.0;
-/// How far a row's button sinks while pressed.
-const PRESS_SCALE: f32 = 0.97;
 /// The header count's roll: quick, for a small inline number.
 const COUNT_ROLL: f32 = 0.35;
 /// The granted check beside its word.
@@ -146,21 +143,12 @@ impl PermissionRow {
         let button = button_label.map(|label| {
             // "Allow Microphone", not "Allow… Microphone".
             let said = format!("{} {}", label.trim_end_matches('…'), self.title);
-            let mut button = Button::new(label)
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Large)
-                .build(p.k)
-                .key("action-btn")
-                .min_w(rail.button)
-                .label(said)
-                .keyboard_focus_only();
-            if !p.reduced_motion {
-                button = button.press_scale(PRESS_SCALE);
-            }
+            let mut button =
+                Button::new(label).tone(ButtonTone::Neutral).key("action-btn").min_width(rail.button).label(said);
             if let Some(act) = self.action {
-                button = button.on_press(act);
+                button = button.on_press_handler(act);
             }
-            button
+            button.build(p)
         });
         let swap = swap_transition(p);
         // Both columns keep their width in every state, so nothing beside them ever reflows.
@@ -220,7 +208,7 @@ impl Rail {
         let words = widest(&mut pending.map(|s| s.label()), chip_font(p));
         let actions = widest(&mut PermissionStatus::ALL.iter().filter_map(|s| s.action()), p.strong());
         let granted = CHECK_SIZE + CHECK_GAP + widest(&mut std::iter::once(PermissionStatus::Granted.label()), chip_font(p));
-        let button = (actions + 2.0 * BUTTON_PX).ceil();
+        let button = (actions + 2.0 * ButtonSize::Regular.padding_x()).ceil();
         let action = (button + BUTTON_SLACK).max(granted.ceil());
         Self { status: (p.m.dot + CHIP_GAP + words).ceil(), button, action }
     }

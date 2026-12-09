@@ -1,9 +1,10 @@
 //! A confirm-in-place button for everyday destructive actions ("Delete", "Reset") that don't
 //! deserve a modal: the first press arms it, the second, within [`ARMED_SECS`], confirms.
 //!
-//! At rest it is a plain push button. Armed, it widens on a critically damped spring into a
-//! calm danger-tinted pill (an 8 % danger wash, a top-lit rim cut 24 % toward danger, danger
-//! ink) while its label rolls in place from "Delete" to "Confirm delete?". It disarms on its
+//! At rest it is a plain neutral [`crate::button::Button`]. Armed, it widens on a critically
+//! damped spring into a calm pill of the danger button's material (a danger wash under a
+//! top-lit danger rim, danger ink) while its label rolls in place from "Delete" to "Confirm
+//! delete?". It disarms on its
 //! own after [`ARMED_SECS`], on Escape, and when it loses focus; assistive technology hears the
 //! armed step as it happens. Under Reduce Motion the change lands at once.
 //!
@@ -23,26 +24,16 @@
 use std::rc::Rc;
 
 use rune::{El, LiveRegion, Spring, Tx, row};
-use rune_kit::{ButtonMetrics, ButtonSkin, ButtonVariant, ControlSize, RollingText, State};
+use rune_kit::RollingText;
 
-use crate::color::mix_srgb;
-use crate::surface;
+use crate::button::{self, ButtonSize, ButtonTone, DISABLED_ALPHA};
+use crate::motion;
 use crate::theme::Paint;
 
 /// How long an armed button waits for its second press, in seconds on [`Tx::clock`].
 pub const ARMED_SECS: f64 = 4.0;
 /// The morph between rest and armed: width, corners, fill, rim and the label's roll share it.
 pub const MORPH: Spring = Spring::new(0.24, 0.0);
-/// The armed pill's wash: this much of the danger signal over whatever ground it sits on.
-const ARMED_WASH: f32 = 0.08;
-/// How far the armed rim is cut from the page toward the danger signal, before the overhead
-/// light lifts its top edge and settles its bottom.
-const ARMED_RIM: f32 = 0.24;
-/// The armed pill's hover and press overlays, in the danger signal.
-const ARMED_HOVER: f32 = 0.05;
-const ARMED_PRESS: f32 = 0.10;
-/// How far a press sinks the button.
-const PRESS_SCALE: f32 = 0.97;
 
 /// Where a confirm-in-place button stands: at rest, or armed until a deadline on [`Tx::clock`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -168,14 +159,14 @@ impl<S: 'static> ConfirmButton<S> {
 
     pub fn build(self, p: Paint) -> El {
         let k = p.k;
-        let c = &k.c;
         let armed = self.state.is_armed() && !self.disabled;
         let confirm = self.armed_label();
         let shown = if armed { confirm.clone() } else { self.label.clone() };
-        // The theme's large push button, so the resting button matches its neighbours exactly.
-        let metrics = k.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(k)).get(ControlSize::Large);
-        let skin = ButtonSkin::for_variant(k, ButtonVariant::Neutral);
-        let ink = if armed || self.danger_at_rest { c.danger.fg } else { skin.ink };
+        // A regular push button, so the resting button matches its neighbours exactly.
+        let size = ButtonSize::Regular;
+        let height = size.height(p);
+        let tone = if armed { ButtonTone::Danger } else { ButtonTone::Neutral };
+        let ink = if armed || self.danger_at_rest { k.c.danger.fg } else { tone.material(p).ink };
         let spring = if p.reduced_motion { Spring::NONE } else { MORPH };
 
         let label = RollingText::new(format!("{}.label", self.key), shown.clone())
@@ -188,8 +179,8 @@ impl<S: 'static> ConfirmButton<S> {
         // Its edges spring on the label's own curve, so the padding holds as the label widens.
         let base = row()
             .key(self.key.clone())
-            .h(metrics.height)
-            .px(metrics.padding_x)
+            .h(height)
+            .px(size.padding_x())
             .center()
             .motion(spring)
             .width_leads()
@@ -197,33 +188,20 @@ impl<S: 'static> ConfirmButton<S> {
             .label(shown)
             .child(label);
 
+        // The resting corner is the push button's; armed, the corner springs out to a capsule.
+        let radius = if armed { height / 2.0 } else { size.radius(p) };
         if self.disabled {
-            let rest = skin.paint(k, base.radius(metrics.radius), State::Disabled, false);
-            return k.disabled_dim_alpha(rest, true, skin.disabled_opacity).disabled(true);
+            return button::dress(base, p, tone, radius, false).disabled(true).layer_opacity(DISABLED_ALPHA);
         }
 
-        let mut button = if armed {
-            let danger = c.danger;
-            let (top, bottom) = surface::callout_rim(p, mix_srgb(c.bg_base, danger.icon, ARMED_RIM));
-            let pill = base
-                .radius(metrics.height / 2.0)
-                .continuous_corners()
-                .fill(danger.icon.alpha(ARMED_WASH))
-                .border_gradient(surface::RIM, top, bottom)
-                .focusable(true);
-            k.interactive_with(
-                k.focus_ring(pill, 2.0, 2.0),
-                danger.icon.alpha(ARMED_HOVER),
-                danger.icon.alpha(ARMED_PRESS),
-            )
-            .description("Press again to confirm.")
-        } else {
-            skin.paint(k, base.radius(metrics.radius).continuous_corners(), State::Rest, true)
-        };
-        if !p.reduced_motion {
-            button = button.press_scale(PRESS_SCALE);
+        let mut button = button::dress(base, p, tone, radius, true)
+            .focusable(true)
+            .keyboard_focus_only()
+            .focus_ring(2.0, 0.0, k.c.border_focus);
+        if armed {
+            button = button.description("Press again to confirm.");
         }
-        button = button.keyboard_focus_only();
+        button = motion::tactile_press(button, p);
 
         let access = Rc::clone(&self.access);
         let on_confirm = self.on_confirm;

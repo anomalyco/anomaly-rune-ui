@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, LiveRegion, Spring, SpringPair, Transition, Tx, el, icon, row, text};
 pub use rune_kit::CopyButtonState;
 
+use crate::button::DISABLED_ALPHA;
 use crate::motion;
 use crate::theme::{Paint, Tone};
 
@@ -35,8 +36,6 @@ const _: () = assert!(COMPACT_H >= 20.0);
 pub const LABEL_TRAIL: f32 = 8.0;
 /// A labelled button's glyph-to-label gap.
 const LABEL_GAP: f32 = 5.0;
-/// Opacity of a button that can't be pressed now.
-const DISABLED_ALPHA: f32 = 0.45;
 
 /// How the copy glyph and the checkmark trade places: a small grow-in without overshoot, or an
 /// instant swap under Reduce Motion (no scale, no fade).

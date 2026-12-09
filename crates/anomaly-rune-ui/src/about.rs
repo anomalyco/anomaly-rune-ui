@@ -11,8 +11,7 @@ use rune::{
     Anim, Color, El, Icon, LiveRegion, Shadow, Spring, SpringPair, StateAccess, TextStyle, Transition, Tx, TxHandler, Vec2,
     col, el, icon, row, text,
 };
-use rune_kit::{Button, ButtonVariant, ControlSize};
-
+use crate::button::{Button, ButtonTone};
 use crate::copy::{CopyButton, CopyButtonState};
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::status_pill::StatusPill;
@@ -127,8 +126,6 @@ const MARK_GLYPH: f32 = 0.56;
 /// A triangle's mass sits low in its box: lift the glyph by this share of the emblem so it
 /// reads centred rather than measures centred.
 const MARK_LIFT: f32 = 0.025;
-/// How far the update button sinks while pressed.
-const PRESS_SCALE: f32 = 0.97;
 /// The narrowest a row's copy gets before its control wraps under it, as on every settings row.
 const COPY_MIN_WIDTH: f32 = 120.0;
 /// One status sentence dissolving into the next: in over `0.26s`, out over `0.20s`, both
@@ -424,20 +421,12 @@ impl AboutPane {
         let mut section = SettingsSection::new("updates", "Updates");
         if let Some(update) = update {
             let (label, primary, enabled) = update.action();
-            let variant = if primary { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
-            let mut button = Button::new(label)
-                .variant(variant)
-                .control_size(ControlSize::Large)
-                .disabled(!enabled)
-                .build(p.k)
-                .key("update-action")
-                .keyboard_focus_only();
-            if enabled && !p.reduced_motion {
-                button = button.press_scale(PRESS_SCALE);
-            }
+            let tone = if primary { ButtonTone::Primary } else { ButtonTone::Neutral };
+            let mut button = Button::new(label).tone(tone).key("update-action").disabled(!enabled);
             if enabled && let Some(check) = self.on_update.take() {
-                button = button.on_press(check);
+                button = button.on_press_handler(check);
             }
+            let button = button.build(p);
             let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
             section = section.row(update_row(p, glyph, &update, button));
         }

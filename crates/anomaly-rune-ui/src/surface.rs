@@ -50,10 +50,12 @@ impl SurfaceLevel {
     /// overlay surfaces are frosted glass: a dense translucent tint over the blurred window
     /// ([`Self::backdrop_blur`]), a raised grey in dark and paper in light, denser for an
     /// overlay that holds a whole task (a modal, the palette) than for a list near the pointer.
+    /// In dark the overlay is the lightest ground in the window, with a breath of cool in its
+    /// grey, so a modal plainly floats above the panel behind it.
     pub fn fill(self, p: Paint) -> Color {
         match (self, p.dark()) {
             (Self::Floating, true) => srgb(0x24_24_24).alpha(GLASS_FLOATING.0),
-            (Self::Overlay, true) => srgb(0x22_22_22).alpha(GLASS_OVERLAY.0),
+            (Self::Overlay, true) => srgb(0x25_25_27).alpha(GLASS_OVERLAY.0),
             (Self::Floating, false) => Color::WHITE.alpha(GLASS_FLOATING.1),
             (Self::Overlay, false) => Color::WHITE.alpha(GLASS_OVERLAY.1),
             (Self::Panel | Self::Card, _) => p.k.c.bg_base,

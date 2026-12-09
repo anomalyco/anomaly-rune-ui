@@ -68,6 +68,18 @@ fn floating_and_overlay_rise_off_the_page_in_dark() {
 }
 
 #[test]
+fn a_dark_overlay_plainly_floats_above_the_panel_behind_it() {
+    let [dark, _] = paints();
+    let panel = dark.k.c.bg_base;
+    let (overlay, floating) = (ground(SurfaceLevel::Overlay, dark), ground(SurfaceLevel::Floating, dark));
+    // The highest surface is the lightest ground in a dark window.
+    assert!(lightness(overlay) > lightness(floating), "overlay {overlay:?} floating {floating:?}");
+    let lift = crate::color::delta_e(overlay, panel);
+    assert!(lift >= 0.05, "a modal stands {lift:.3} off the panel");
+    assert_eq!(SurfaceLevel::Overlay.fill(dark).alpha(1.0).hex(), "#252527ff");
+}
+
+#[test]
 fn only_floating_and_overlay_surfaces_are_frosted_glass() {
     for p in paints() {
         for level in [SurfaceLevel::Panel, SurfaceLevel::Card] {

@@ -303,6 +303,8 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     buttons.large.padding_x = 12.0;
     buttons.large.radius = profile.metrics().radii.md;
     k.metrics.button = Some(buttons);
+    // Raw kit buttons and fields keep Anomaly's primary and crisp inner edges (see `button`).
+    crate::button::retune_kit(&mut k);
     // Popovers close on Escape wherever focus is, as menus and modals do.
     k.popover_escape = true;
     // One motion grammar (see `crate::motion`): controls and overlays on SWIFT, folds on

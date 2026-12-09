@@ -344,3 +344,39 @@ fn a_danger_button_reads_on_its_neutral_fill() {
         assert!(chroma(c.danger.fg) <= 0.16, "dark {dark}: danger ink chroma {:.3}", chroma(c.danger.fg));
     }
 }
+#[test]
+fn a_raw_kit_contrast_button_is_the_primary_never_a_muddy_grey() {
+    for dark in [false, true] {
+        let k = kit(dark, DensityProfile::Utility);
+        let primary = crate::button::ButtonTone::Primary.material(Paint::new(dark, DensityProfile::Utility, 2.0));
+        assert_eq!((k.c.bg_contrast, k.c.text_contrast), (primary.fill, primary.ink), "dark {dark}");
+        gate(&format!("dark {dark} contrast ink"), k.c.text_contrast, k.c.bg_contrast, BODY);
+        // The contrast ink also labels an accent badge.
+        let badge = wcag(k.c.text_contrast, k.c.bg_accent);
+        assert!(badge >= 4.5, "dark {dark}: badge ink on the accent {badge:.2}:1");
+    }
+}
+
+#[test]
+fn kit_buttons_and_fields_draw_their_edges_inside_the_shape() {
+    for dark in [false, true] {
+        let k = kit(dark, DensityProfile::Utility);
+        let base = &rune_theme_opencode::kit(dark).elevation;
+        let e = &k.elevation;
+        let layers = [
+            ("button_neutral", e.button_neutral.as_slice(), base.button_neutral.as_slice()),
+            ("button_contrast", e.button_contrast.as_slice(), base.button_contrast.as_slice()),
+            ("input", e.input(), base.input()),
+        ];
+        for (name, ours, theirs) in layers {
+            assert_eq!(ours.len(), theirs.len(), "dark {dark} {name}: every layer kept");
+            for s in ours {
+                let outer_hairline = !s.inset && s.blur == 0.0;
+                assert!(!outer_hairline, "dark {dark} {name}: an outer hairline haloes the corners: {s:?}");
+            }
+            // The soft drops that ground the shape are untouched.
+            let drops = |l: &[rune::Shadow]| l.iter().filter(|s| !s.inset && s.blur > 0.0).count();
+            assert_eq!(drops(ours), drops(theirs), "dark {dark} {name}");
+        }
+    }
+}
