@@ -1,13 +1,17 @@
 //! An app's About pane: custom or default Anomaly mark, name, channel pill, copyable version,
 //! optional software update card (with rows such as a release-notes disclosure folded into the
-//! same card), optional links card, and optional extra sections. The update status rolls in
+//! same card), optional links card, and optional extra sections. The update status dissolves in
 //! place as a check runs ("Up to date" → "Checking for updates…" → "Version 2.5 is ready to
-//! install"), so the row never jumps.
+//! install"), one whole sentence into the next inside a slot of fixed height, so the row never
+//! jumps.
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, LiveRegion, Shadow, StateAccess, TextStyle, Tx, TxHandler, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
+use rune::{
+    Anim, Color, El, Icon, LiveRegion, Shadow, Spring, SpringPair, StateAccess, TextStyle, Transition, Tx, TxHandler, Vec2,
+    col, el, icon, row, text,
+};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::copy::{CopyButton, CopyButtonState};
 use crate::settings::{SettingsRow, SettingsSection};
@@ -59,6 +63,17 @@ pub enum UpdateStatus {
 }
 
 impl UpdateStatus {
+    /// The key of the status line's sentence: the same while the state holds, so only a new
+    /// state dissolves into place.
+    fn key(&self) -> &'static str {
+        match self {
+            Self::UpToDate => "status-up-to-date",
+            Self::Checking => "status-checking",
+            Self::Available { .. } => "status-ready",
+            Self::Failed { .. } => "status-failed",
+        }
+    }
+
     /// The status line under "Software update": the state first, in its tone.
     fn line(&self) -> (String, Tone) {
         match self {
@@ -116,6 +131,9 @@ const MARK_LIFT: f32 = 0.025;
 const PRESS_SCALE: f32 = 0.97;
 /// The narrowest a row's copy gets before its control wraps under it, as on every settings row.
 const COPY_MIN_WIDTH: f32 = 120.0;
+/// One status sentence dissolving into the next: in over `0.26s`, out over `0.20s`, both
+/// critically damped, so the outgoing line is gone just before the incoming one settles.
+const STATUS_SWAP: SpringPair = SpringPair::new(Spring::new(0.26, 0.0), Spring::new(0.20, 0.0));
 
 /// The default Anomaly emblem at `size`: the mark in white on a top-lit ember squircle with a
 /// specular sheen, a lit inner rim and a two-layer drop shadow, like a macOS app icon. The
@@ -150,19 +168,29 @@ pub fn app_mark(p: Paint, size: f32) -> El {
         .a11y_hidden()
 }
 
-/// The Software update row, on the same rails as a [`SettingsRow`] with a status line, except
-/// that the line is a [`RollingText`]: a check in progress morphs the words in place, only the
-/// glyphs that change cross-fading and the rest sliding to their new places, rather than
-/// swapping the whole line. The line is a polite live region, so the outcome is heard too.
-fn update_row(p: Paint, glyph: &'static Icon, line: &str, tone: Tone, control: El) -> El {
+/// The Software update row, on the same rails as a [`SettingsRow`] with a status line. The line
+/// sits in a slot one description line tall, and each state's sentence has its own key, so a
+/// check in progress dissolves one whole sentence into the next in place (a soft blur-replace,
+/// a plain fade under Reduce Motion) without moving the title, the row or anything below it.
+/// The slot is a polite live region, so the outcome is heard too.
+fn update_row(p: Paint, glyph: &'static Icon, update: &UpdateStatus, control: El) -> El {
     let m = p.m;
+    let (line, tone) = update.line();
     let title_key = "update-status-title";
     let title = text("Software update").key(title_key).font(p.row_title()).color(p.text());
-    let status = RollingText::new("about-update-status", line)
+    let swap = if p.reduced_motion { Transition::opacity() } else { blur_replace_from_start() };
+    let sentence = text(line.clone())
+        .key(update.key())
         .font(p.description())
         .color(p.tone(tone))
-        .reduced_motion(p.reduced_motion)
-        .build(p.k)
+        .frame_motion(Anim::INSTANT)
+        .transition(swap.springs(STATUS_SWAP));
+    let status = col()
+        .key("about-update-status-slot")
+        .w_full()
+        .min_h(p.description().line_px())
+        .frame_motion(Anim::INSTANT)
+        .child(sentence)
         .live_region(LiveRegion::Polite);
     let copy = col().key("copy").gap(2.0).child(title).child(status);
     // Level with the title's words, never between title and status.
@@ -193,7 +221,16 @@ fn update_row(p: Paint, glyph: &'static Icon, line: &str, tone: Tone, control: E
             .child(lead.w(lead_w).min_w(lead_w).grow(1.0).child(copy.w(COPY_MIN_WIDTH).min_w(COPY_MIN_WIDTH).grow(1.0)))
             .child(control)
     };
-    built.role("group").labelled_by(title_key).description(line.to_owned())
+    built.role("group").labelled_by(title_key).description(line)
+}
+
+/// A whole-sentence blur-replace that breathes about the line's leading edge rather than its
+/// middle, so the words never drift sideways while they swap.
+fn blur_replace_from_start() -> Transition {
+    let mut swap = Transition::blur_replace();
+    swap.insertion.anchor = Vec2::new(0.0, 0.5);
+    swap.removal.anchor = Vec2::new(0.0, 0.5);
+    swap
 }
 
 /// The channel as a [`StatusPill`]: quiet for Stable, a tint for the early channels.
@@ -386,7 +423,6 @@ impl AboutPane {
         }
         let mut section = SettingsSection::new("updates", "Updates");
         if let Some(update) = update {
-            let (line, tone) = update.line();
             let (label, primary, enabled) = update.action();
             let variant = if primary { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
             let mut button = Button::new(label)
@@ -403,7 +439,7 @@ impl AboutPane {
                 button = button.on_press(check);
             }
             let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
-            section = section.row(update_row(p, glyph, &line, tone, button));
+            section = section.row(update_row(p, glyph, &update, button));
         }
         Some(section.rows(std::mem::take(&mut self.update_rows)).build(p))
     }

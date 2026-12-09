@@ -399,7 +399,7 @@ fn grant_all_ends_on_the_row_buttons_rail() {
     rt.frame(0.1);
     let (ghost, _) = rt.presented("permissions-accessory").expect("Grant all is drawn");
     // The first row's own button: Microphone starts granted, so it is Accessibility's Allow….
-    let (action, _) = rt.presented("action").expect("a row button");
+    let (action, _) = rt.presented("action-btn").expect("a row button");
     let k = anomaly_rune_ui::Paint::new(true, rt.state.profile, 1.0).k;
     let padding = k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(k)).get(rune_kit::ControlSize::Small).padding_x;
     let label_end = ghost[0] + ghost[2] - padding;
@@ -564,4 +564,175 @@ fn the_pane_header_rule_appears_once_the_body_scrolls() {
         rt.frame(at as f64 / 60.0);
     }
     assert_eq!(rule(&rt), Some(1.0), "scrolled, a hairline separates the header");
+}
+
+/// One 60 Hz frame.
+const TICK: f64 = 1.0 / 60.0;
+
+/// A tall window, so every section of a pane is on screen and drawn.
+fn tall_runtime() -> Runtime<Studio> {
+    runtime_sized((WINDOW.size.0, 1600.0))
+}
+
+/// The drawn rect and opacity of the element keyed `part` inside the row keyed `row`, exiting
+/// or not.
+fn part_of(rt: &Runtime<Studio>, row: &str, part: &str) -> Option<([f32; 4], f32)> {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(part) && e.path.split('/').any(|segment| segment == row))
+        .map(|e| (e.rect, e.opacity))
+}
+
+#[test]
+fn grant_all_swaps_every_status_in_place_without_sideways_travel() {
+    let mut rt = tall_runtime();
+    rt.update(|s, _| {
+        s.go(Pane::Permissions);
+        s.reset_permissions();
+    });
+    rt.settle_all();
+    rt.frame(TICK);
+    let rows = ["microphone", "accessibility", "screen", "notifications"];
+    let x_of = |rt: &Runtime<Studio>, row: &str, part: &str| part_of(rt, row, part).map(|(r, _)| (r[0], r[0] + r[2]));
+    let mut before = Vec::new();
+    for row in rows {
+        for part in ["action-col", "status-col", "pending-status", "action-btn"] {
+            let x = x_of(&rt, row, part).unwrap_or_else(|| panic!("{row}/{part} is drawn while pending"));
+            before.push((row, part, x));
+        }
+    }
+
+    rt.click("permissions-accessory");
+    assert!(rt.state.permissions.iter().all(|p| p.is_granted()), "Grant all grants everything");
+    let mut faded = [false; 4];
+    for _ in 0..15 {
+        rt.frame(TICK);
+        for (row, part, (left, right)) in &before {
+            // Exiting parts are still drawn while they fade; once gone, nothing is left to move.
+            if let Some((l, r)) = x_of(&rt, row, part) {
+                assert!((l - left).abs() <= 1.0 && (r - right).abs() <= 1.0, "{row}/{part} slid from {left}..{right} to {l}..{r}");
+            }
+        }
+        for (index, row) in rows.into_iter().enumerate() {
+            let (col, _) = part_of(&rt, row, "action-col").expect("the action column stays");
+            if let Some((mark, opacity)) = part_of(&rt, row, "granted-mark") {
+                let mark_end = mark[0] + mark[2];
+                let col_end = col[0] + col[2];
+                assert!((mark_end - col_end).abs() <= 1.0, "{row}'s check ends on the rail ({mark_end} vs {col_end})");
+                faded[index] |= opacity < 1.0;
+            }
+        }
+    }
+    assert!(faded.iter().all(|f| *f), "each check fades in rather than appearing whole");
+    rt.settle_all();
+    rt.frame(TICK);
+    for row in rows {
+        assert!(part_of(&rt, row, "granted-mark").is_some(), "{row} ends on ✓ Granted");
+        assert!(part_of(&rt, row, "pending-status").is_none(), "{row} has no pending status left");
+        assert!(part_of(&rt, row, "action-btn").is_none(), "{row} has nothing left to do");
+    }
+}
+
+#[test]
+fn the_update_status_dissolves_in_place_through_a_whole_check() {
+    let mut rt = tall_runtime();
+    rt.update(|s, _| s.go(Pane::About));
+    rt.settle_all();
+    rt.frame(TICK);
+    let rect = |rt: &Runtime<Studio>, key: &str| rt.presented(key).map(|(r, _)| r).unwrap_or_else(|| panic!("{key} is drawn"));
+    let slot = rect(&rt, "about-update-status-slot");
+    let title = rect(&rt, "update-status-title");
+    let links = rect(&rt, "links/card");
+    assert!(rt.find("status-up-to-date").is_some());
+
+    let check = |rt: &mut Runtime<Studio>, from: &str, to: &str| {
+        let mut crossed = false;
+        for _ in 0..30 {
+            rt.frame(TICK);
+            for key in ["about-update-status-slot", "update-status-title", "links/card"] {
+                let now = rect(rt, key);
+                let was = match key {
+                    "about-update-status-slot" => slot,
+                    "update-status-title" => title,
+                    _ => links,
+                };
+                assert!(now[0] == was[0] && (now[1] - was[1]).abs() < 0.1 && (now[3] - was[3]).abs() < 0.1, "{key} moved: {was:?} → {now:?}");
+            }
+            for key in [from, to] {
+                // Its leading edge and its middle line stay put; only the blur-replace's slight
+                // breath about that edge changes its size.
+                if let Some((r, _)) = rt.presented(key) {
+                    let middle = (r[1] + r[3] / 2.0) - (slot[1] + slot[3] / 2.0);
+                    assert!((r[0] - slot[0]).abs() < 0.5 && middle.abs() < 0.5, "{key} left the slot: {r:?} vs {slot:?}");
+                }
+            }
+            let old = rt.presented(from).map_or(0.0, |(_, o)| o);
+            let new = rt.presented(to).map_or(0.0, |(_, o)| o);
+            crossed |= old > 0.0 && old < 1.0 && new > 0.0 && new < 1.0;
+        }
+        assert!(crossed, "{from} dissolves into {to}");
+        assert!(rt.find(from).is_none() && rt.find(to).is_some(), "{to} is left standing");
+    };
+
+    rt.click("update-action");
+    assert_eq!(rt.state.about.update, UpdateStatus::Checking);
+    check(&mut rt, "status-up-to-date", "status-checking");
+
+    // The check's timer, animated as a wake that means its motion.
+    rt.update(|s, tx| {
+        tx.animated();
+        let until = s.about.check_until.expect("a check is timed");
+        s.tick(until, tx);
+    });
+    assert!(matches!(rt.state.about.update, UpdateStatus::Available { .. }));
+    check(&mut rt, "status-checking", "status-ready");
+
+    rt.click("update-action");
+    assert_eq!(rt.state.about.update, UpdateStatus::UpToDate);
+    check(&mut rt, "status-ready", "status-up-to-date");
+}
+
+#[test]
+fn whats_new_folds_open_and_shut_with_the_card_and_links_in_lockstep() {
+    let mut rt = tall_runtime();
+    rt.update(|s, _| s.go(Pane::About));
+    rt.settle_all();
+    rt.frame(TICK);
+    let rect = |rt: &Runtime<Studio>, key: &str| rt.presented(key).map(|(r, _)| r).unwrap_or_else(|| panic!("{key} is drawn"));
+    let measure = |rt: &Runtime<Studio>| {
+        let card = rect(rt, "updates/card");
+        let fold = rect(rt, "whats-new-fold");
+        (card[1] + card[3], rect(rt, "links/card")[1], fold[1] + fold[3])
+    };
+    let (bottom0, links0, _) = measure(&rt);
+    let gap = links0 - bottom0;
+
+    let run = |rt: &mut Runtime<Studio>, opening: bool| {
+        rt.click("whats-new-trigger");
+        assert_eq!(rt.state.about.release_notes_open, opening);
+        assert!(!rt.has_focus(), "a click lights no focus ring");
+        let (mut bottom, mut links, _) = measure(rt);
+        let start = links;
+        for frame in 0..30 {
+            rt.frame(TICK);
+            let (b, l, fold) = measure(rt);
+            let step = if opening { l - links } else { links - l };
+            assert!(step >= -0.1, "frame {frame}: Links turned back ({links} → {l})");
+            assert!(((l - b) - gap).abs() < 0.5, "frame {frame}: the card's bottom and Links drifted apart ({b}, {l})");
+            assert!(fold <= b + 0.5, "frame {frame}: the fold ({fold}) shows below its card ({b})");
+            let card_step = if opening { b - bottom } else { bottom - b };
+            assert!(card_step >= -0.1, "frame {frame}: the card's bottom turned back ({bottom} → {b})");
+            (bottom, links) = (b, l);
+        }
+        let travel = (links - start).abs();
+        assert!(travel > 40.0, "the fold moved Links by {travel}");
+        rt.settle_all();
+        rt.frame(TICK);
+    };
+    run(&mut rt, true);
+    assert!(rt.find("note-toasts").is_some(), "the notes are open");
+    run(&mut rt, false);
+    assert!(rt.find("note-toasts").is_none(), "and shut again");
+    let (bottom, links, _) = measure(&rt);
+    assert!((bottom - bottom0).abs() < 0.5 && (links - links0).abs() < 0.5, "closing lands where it began");
 }
