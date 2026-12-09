@@ -12,6 +12,10 @@
 //!   whole. Under Reduce Motion it lands at once.
 //! - **Pointer glides, keyboard lands.** A click animates; `←` `→` `↑` `↓` `Home` `End`, `Space`
 //!   and `Return` pick in the frame they're pressed, the way a native radio group answers keys.
+//! - **Off, whole or in part.** `disabled` dims the control and takes it out of the pointer,
+//!   the Tab order and the arrow keys; `segment_disabled` does the same to one segment, whose
+//!   neighbours step over it as a native radio group does. A segment can carry a tooltip
+//!   (`segment_help`) for a label that truncates in a narrow column.
 //! - **Accessible.** A WAI-ARIA `radiogroup` of `radio` segments with `aria-checked`, one tab
 //!   stop on the checked segment, focus rings only for the keyboard.
 //!
@@ -43,6 +47,8 @@ pub const INSET: f32 = 2.0;
 pub const COMPACT_PX: f32 = 3.0;
 /// How long an unselected label takes to dim again after the pointer leaves it.
 const HOVER_OUT: f32 = 0.10;
+/// How far an off segment, or a disabled control's pill, steps back from the light.
+const DISABLED_DIM: f32 = 0.45;
 /// The dark pill's white fill and its top catch-light: lit enough that the pill, and the
 /// stretch as it travels, read at a glance against the recessed groove.
 pub(crate) const PILL_DARK: f32 = 0.14;
@@ -67,19 +73,22 @@ struct Pick {
     keys: KeyWire,
 }
 
-/// What a key handler needs to know about the control: its segments' keys and selection.
+/// What a key handler needs to know about the control: its segments' keys, which of them are
+/// on, and the selection.
 #[derive(Clone)]
 struct Nav {
     keys: Rc<[String]>,
+    on: Rc<[bool]>,
     selected: Option<usize>,
 }
 
 impl Nav {
     /// The segment a key picks, from the focused segment (or the selection), or `None` to let
-    /// the key pass on.
+    /// the key pass on. An off segment is never focused or selected, so a key only lands on one
+    /// that is on.
     fn target(&self, ev: &KeyEvent, tx: &Tx) -> Option<usize> {
         let focused = tx.focused().and_then(|k| self.keys.iter().position(|key| key == k));
-        step(focused.or(self.selected), self.keys.len(), ev, tx.key_direction())
+        step_enabled(focused.or(self.selected), &self.on, ev, tx.key_direction())
     }
 
     /// Lands `index` this frame: focus follows the pick, as in a native radio group.
@@ -96,22 +105,44 @@ impl Nav {
 /// `Home` the first, `End` the last, `Space`/`Return` the one it's on. `None` for any other key,
 /// a key with a modifier (a window shortcut), or an empty control.
 pub fn step(from: Option<usize>, count: usize, ev: &KeyEvent, dir: Direction) -> Option<usize> {
+    walk(from, count, ev, dir, &|_| true)
+}
+
+/// [`step`] over the segments `on`, as a native radio group steps over its disabled items: the
+/// arrows and `Home`/`End` land on the nearest segment that's on, and `Space`/`Return` pick only
+/// the segment they're on. `None` when every segment is off.
+pub fn step_enabled(from: Option<usize>, on: &[bool], ev: &KeyEvent, dir: Direction) -> Option<usize> {
+    walk(from, on.len(), ev, dir, &|i| on[i])
+}
+
+/// The walk behind [`step`] and [`step_enabled`], over the segments `on` admits.
+fn walk(from: Option<usize>, count: usize, ev: &KeyEvent, dir: Direction, on: &dyn Fn(usize) -> bool) -> Option<usize> {
     if count == 0 || ev.mods != Mods::default() {
         return None;
     }
-    let at = from.filter(|&i| i < count);
-    let next = |i: Option<usize>| i.map_or(0, |i| (i + 1) % count);
-    let prev = |i: Option<usize>| i.map_or(count - 1, |i| (i + count - 1) % count);
+    let first = (0..count).find(|&i| on(i))?;
+    let last = (0..count).rev().find(|&i| on(i))?;
+    let cursor = from.filter(|&i| i < count);
+    // A cursor on an off segment (a value that exists but can't be picked) still points the way:
+    // the arrows move on from where it sits to the next segment that is on.
+    let at = cursor.filter(|&i| on(i));
+    let forward = |i: usize| (1..=count).map(|d| (i + d) % count).find(|&j| on(j));
+    let back = |i: usize| (1..=count).map(|d| (i + count - d) % count).find(|&j| on(j));
+    let next = || cursor.and_then(forward).or(Some(first));
+    let prev = || cursor.and_then(back).or(Some(last));
+    // Space or Return picks the segment it's on: an off one picks nothing, and with no cursor
+    // at all the first segment that's on.
+    let press = || at.or(if cursor.is_none() { Some(first) } else { None });
     let rtl = dir == Direction::Rtl;
     match &ev.key {
-        Key::Right if rtl => Some(prev(at)),
-        Key::Left if rtl => Some(next(at)),
-        Key::Right | Key::Down => Some(next(at)),
-        Key::Left | Key::Up => Some(prev(at)),
-        Key::Home => Some(0),
-        Key::End => Some(count - 1),
-        Key::Enter => Some(at.unwrap_or(0)),
-        Key::Text(t) if t == " " => Some(at.unwrap_or(0)),
+        Key::Right if rtl => prev(),
+        Key::Left if rtl => next(),
+        Key::Right | Key::Down => next(),
+        Key::Left | Key::Up => prev(),
+        Key::Home => Some(first),
+        Key::End => Some(last),
+        Key::Enter => press(),
+        Key::Text(t) if t == " " => press(),
         _ => None,
     }
 }
@@ -124,6 +155,11 @@ pub struct Segmented {
     label: Option<String>,
     width: Width,
     compact: bool,
+    disabled: bool,
+    /// The segments that are off on their own, by index.
+    off: Vec<usize>,
+    /// A segment's hover help (and description), by index.
+    help: Vec<(usize, String)>,
     pick: Option<Pick>,
 }
 
@@ -132,7 +168,18 @@ impl Segmented {
     pub fn new<L: AsRef<str>>(key: impl Into<String>, labels: &[L], selected: Option<usize>) -> Self {
         let labels: Vec<String> = labels.iter().map(|l| l.as_ref().to_owned()).collect();
         let selected = selected.filter(|&i| i < labels.len());
-        Self { key: key.into(), labels, selected, label: None, width: Width::Fit, compact: false, pick: None }
+        Self {
+            key: key.into(),
+            labels,
+            selected,
+            label: None,
+            width: Width::Fit,
+            compact: false,
+            disabled: false,
+            off: Vec::new(),
+            help: Vec::new(),
+            pick: None,
+        }
     }
 
     /// The accessible name of the choice the segments make ("Density").
@@ -163,6 +210,55 @@ impl Segmented {
     pub fn compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self
+    }
+
+    /// Disables the whole control: every segment dims, nothing answers the pointer, Tab skips
+    /// the group, and the arrow keys and `Space`/`Return` do nothing to it.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// Disables one segment by index, as a native radio group's item does: it dims and never
+    /// answers the pointer, Tab or the arrow keys, which step over it to the next segment that's
+    /// on. A selected segment can be off (a value that exists but can't be changed to) and keeps
+    /// the pill. Out-of-range indices are ignored.
+    pub fn segment_disabled(mut self, index: usize, disabled: bool) -> Self {
+        if index >= self.labels.len() {
+            return self;
+        }
+        match (disabled, self.off.iter().position(|&off| off == index)) {
+            (true, None) => self.off.push(index),
+            (false, Some(at)) => {
+                self.off.swap_remove(at);
+            }
+            _ => {}
+        }
+        self
+    }
+
+    /// A hover help for one segment, for a label that can truncate in a narrow column: shown as
+    /// a tooltip and, unless it repeats the segment's own label, read as its description.
+    pub fn segment_help(mut self, index: usize, help: impl Into<String>) -> Self {
+        if index >= self.labels.len() {
+            return self;
+        }
+        let help = help.into();
+        match self.help.iter_mut().find(|(at, _)| *at == index) {
+            Some(slot) => slot.1 = help,
+            None => self.help.push((index, help)),
+        }
+        self
+    }
+
+    /// Whether segment `index` is on, the whole control's switch included.
+    fn on(&self, index: usize) -> bool {
+        !self.disabled && !self.off.contains(&index)
+    }
+
+    /// The help for segment `index`, when it has one.
+    fn help_for(&self, index: usize) -> Option<&str> {
+        self.help.iter().find(|(at, _)| *at == index).map(|(_, copy)| copy.as_str())
     }
 
     /// Called with the segment's index when one is picked, by pointer or keyboard. A pointer pick
@@ -237,6 +333,7 @@ impl Segmented {
         let inner_h = height - 2.0 * INSET;
         let inner_r = (p.m.radii.md - INSET).max(0.0);
         let pad = self.padding_x(p);
+        let on: Rc<[bool]> = (0..self.labels.len()).map(|i| self.on(i)).collect();
 
         let mut groove = row().key(self.key.clone()).h(height).padding(INSET).grid_columns(&self.tracks(p));
         groove = match self.width {
@@ -246,34 +343,41 @@ impl Segmented {
         };
         groove = recess(groove, p);
         if let Some(sel) = self.selected {
-            groove = groove.child(pill(p, inner_h, inner_r).key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1));
+            let selection = pill(p, inner_h, inner_r).key(format!("{}-pill", self.key)).grid_place(sel, 1, 0, 1);
+            // A disabled control keeps its value visible, one step back from the light.
+            groove = groove.child(p.k.disabled_dim_alpha(selection, self.disabled, DISABLED_DIM));
         }
         let keys: Rc<[String]> = (0..self.labels.len()).map(|i| self.segment_key(i)).collect();
-        let nav = Nav { keys: keys.clone(), selected: self.selected };
-        groove = match &self.pick {
-            Some(pick) => groove.on_key_handler((pick.keys)(nav)),
-            // Without a pick, the keys still walk focus along the segments.
-            None => groove.on_key_handler(KeyHandler::any(move |ev, tx| match nav.target(ev, tx) {
-                Some(i) => {
-                    nav.land(i, tx);
-                    true
-                }
-                None => false,
-            })),
-        };
+        let nav = Nav { keys: keys.clone(), on: on.clone(), selected: self.selected };
+        // A disabled control answers no keys at all; the headless group also leaves Tab.
+        if !self.disabled {
+            groove = match &self.pick {
+                Some(pick) => groove.on_key_handler((pick.keys)(nav)),
+                // Without a pick, the keys still walk focus along the segments.
+                None => groove.on_key_handler(KeyHandler::any(move |ev, tx| match nav.target(ev, tx) {
+                    Some(i) => {
+                        nav.land(i, tx);
+                        true
+                    }
+                    None => false,
+                })),
+            };
+        }
 
         let items = self.labels.iter().enumerate().map(|(i, label)| {
-            let on = self.selected == Some(i);
+            let checked = self.selected == Some(i);
+            let live = on[i];
+            let help = self.help_for(i).map(str::to_owned);
             let mut ink = text(label.clone())
                 .key("label")
-                .font(if on { selected_font(p) } else { p.row_title() })
-                .color(if on { c.text_base } else { c.text_muted })
+                .font(if checked { selected_font(p) } else { p.row_title() })
+                .color(if checked { c.text_base } else { c.text_muted })
                 .truncate()
                 .a11y_hidden();
-            if !on {
+            if !checked {
                 ink = ink.group_color(c.text_base);
             }
-            let seg = row()
+            let mut seg = row()
                 .key(keys[i].clone())
                 .grid_place(i, 1, 0, 1)
                 .h(inner_h)
@@ -282,18 +386,28 @@ impl Segmented {
                 .center()
                 .radius(inner_r)
                 .continuous_corners()
-                .hover_group()
-                .hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT))
                 .keyboard_focus_only()
-                .focus_ring(2.0, 0.0, c.border_focus)
-                .child(ink);
-            let item = SegmentedItem::new(keys[i].clone(), label.clone()).visual(seg);
+                .focus_ring(2.0, 0.0, c.border_focus);
+            // An off segment doesn't light under the pointer, as a native disabled item doesn't.
+            if live {
+                seg = seg.hover_group().hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT));
+            }
+            if let Some(help) = &help {
+                seg = seg.help(help.clone());
+            }
+            let seg = p.k.disabled_dim_alpha(seg.child(ink), !live, DISABLED_DIM);
+            let mut item = SegmentedItem::new(keys[i].clone(), label.clone()).visual(seg).disabled(!live);
+            if let Some(help) = help {
+                // A tooltip that only repeats the label mustn't echo as its description.
+                item = item.description(if help.trim() == label.trim() { String::new() } else { help });
+            }
             match &self.pick {
-                Some(pick) => item.on_select_handler((pick.press)(i)),
-                None => item,
+                Some(pick) if live => item.on_select_handler((pick.press)(i)),
+                _ => item,
             }
         });
         let mut group = RadioSegments::new(self.key.clone()).selected_opt(self.selected).container(groove).items(items);
+        group = group.disabled(self.disabled);
         if let Some(label) = self.label {
             group = group.label(label);
         }

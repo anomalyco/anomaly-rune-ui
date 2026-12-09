@@ -223,6 +223,8 @@ impl Default for About {
 pub struct Controls {
     pub switch: bool,
     pub segment: usize,
+    /// The segmented control with one segment off.
+    pub partial: usize,
     /// Interface scale, in percent.
     pub scale: f32,
     pub checked: bool,
@@ -232,7 +234,7 @@ pub struct Controls {
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { switch: true, segment: 1, scale: 100.0, checked: true, delete_confirm: ConfirmState::Idle }
+        Self { switch: true, segment: 1, partial: 1, scale: 100.0, checked: true, delete_confirm: ConfirmState::Idle }
     }
 }
 

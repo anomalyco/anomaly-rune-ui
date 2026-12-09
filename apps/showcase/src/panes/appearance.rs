@@ -236,6 +236,16 @@ fn controls(s: &Studio, p: Paint) -> El {
         .label("Segmented control")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.controls.segment = index)
         .build(p);
+    // One segment off with a tooltip saying why, and the whole control off: both keep their
+    // value lit at half light, and the arrows and Tab step over what can't be picked.
+    let partial = Segmented::new("control-segmented-partial", &SEGMENTS, Some(c.partial))
+        .label("Segmented control, one segment off")
+        .segment_disabled(0, true)
+        .segment_help(0, "Not in this density")
+        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.controls.partial = index)
+        .build(p);
+    let disabled =
+        Segmented::new("control-segmented-disabled", &SEGMENTS, Some(1)).label("Disabled segmented control").disabled(true).build(p);
     let percent = format!("{:.0}%", c.scale);
     let slider = row()
         .key("control-slider")
@@ -277,6 +287,18 @@ fn controls(s: &Studio, p: Paint) -> El {
                 .build(p),
         )
         .row(SettingsRow::new("segmented-row", "Segmented control").control(segmented).build(p))
+        .row(
+            SettingsRow::new("segmented-partial-row", "Segmented, one off")
+                .description("Compact is off, with a tooltip that says why. The arrows step over it.")
+                .control(partial)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("segmented-disabled-row", "Segmented, disabled")
+                .description("Keeps its value at half light. Tab and the pointer skip it.")
+                .control(disabled)
+                .build(p),
+        )
         .row(SettingsRow::new("slider-row", "Slider").control(slider).build(p))
         .row(SettingsRow::new("checkbox-row", "Checkbox").control(checkbox).build(p))
         .build(p)
