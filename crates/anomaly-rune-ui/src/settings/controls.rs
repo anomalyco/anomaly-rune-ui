@@ -1,21 +1,25 @@
 //! Settings controls that sit inside cards: [`SettingsSelect`] (wrapping `rune_kit::Select`
-//! with full listbox accessibility) and [`SettingsDisclosure`] (a feathered fold on
-//! [`motion::DISCLOSURE`]).
+//! with full listbox accessibility) and [`SettingsDisclosure`] (a clipped fold on
+//! [`DISCLOSURE_SPRING`]).
 
+use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, Icon, Spring, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Anim, El, Icon, Spring, SpringPair, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Disclosure;
 use rune_kit::{Placement, Select, SelectAppearance};
 
 use crate::motion;
 use crate::theme::Paint;
 
-/// Critically-damped `0.20s` spring for collapsible settings sub-sections
-/// ([`motion::DISCLOSURE`]'s entrance).
-pub const DISCLOSURE_SPRING: Spring = motion::DISCLOSURE.enter;
+/// The critically damped `0.26s` spring a disclosure folds open and shut on. One spring both
+/// ways, so reversing mid-fold keeps its velocity and never jolts.
+pub const DISCLOSURE_SPRING: Spring = Spring::new(0.26, 0.0);
 /// Depth of the moving bottom-edge feather while a disclosure folds open or shut.
 pub const DISCLOSURE_FEATHER: f32 = 12.0;
+/// Closing rows stay opaque until this share of their exit is left, then fade: by then the
+/// fold has clipped them away.
+const FOLD_FADE: f32 = 0.05;
 
 type OpenFn<S> = Rc<dyn Fn(&mut S, bool)>;
 type SelectFn<S> = Rc<dyn Fn(&mut S, usize, &mut Tx)>;
@@ -112,10 +116,14 @@ impl<S: 'static> SettingsSelect<S> {
     }
 }
 
-/// A smooth, feathered disclosure sub-section (`0.20s` critically-damped [`El::fold_glide`] +
-/// [`El::fold_feather`]) backed by [`rune_headless::Disclosure`] for full `aria-expanded`,
-/// `aria-controls`, and `role="region"` accessibility. Fits cleanly inside a [`crate::SettingsCard`]
-/// or standalone below a card.
+/// A smooth disclosure sub-section backed by [`rune_headless::Disclosure`] for full
+/// `aria-expanded`, `aria-controls`, and `role="region"` accessibility. Fits cleanly inside a
+/// [`crate::SettingsCard`] or standalone below a card.
+///
+/// Its rows keep their natural height inside a clipped fold, and a toggle moves the whole change
+/// on [`DISCLOSURE_SPRING`]: the fold, the card around it and every section below it travel
+/// together, monotonically, with a feathered edge only while moving. The caret turns a quarter on
+/// the same spring. Under Reduce Motion the layout lands at once and the rows fade.
 pub struct SettingsDisclosure {
     key: String,
     title: String,
@@ -176,7 +184,6 @@ impl SettingsDisclosure {
     pub fn build(self, p: Paint) -> El {
         let m = p.m;
         let c = &p.k.c;
-        let chevron_glyph = if self.open { p.k.glyph.chevron_down } else { p.k.glyph.caret_right };
         let lead = match self.icon {
             Some(glyph) => row()
                 .key("lead")
@@ -187,13 +194,21 @@ impl SettingsDisclosure {
                 .child(text(self.title.clone()).key("title").font(p.row_title()).color(p.text()).a11y_hidden()),
             None => text(self.title.clone()).key("title").font(p.row_title()).color(p.text()).grow(1.0).a11y_hidden(),
         };
+        // One caret that turns a quarter on the fold's own spring, rather than two glyphs that
+        // swap: the turn is part of the same motion as the fold.
+        let turn: Anim = if p.reduced_motion { Anim::INSTANT } else { DISCLOSURE_SPRING.into() };
+        let chevron = icon(p.k.glyph.caret_right, 14.0)
+            .key("chevron")
+            .color(c.icon_muted)
+            .rotate(if self.open { FRAC_PI_2 } else { 0.0 })
+            .rotate_motion(turn);
         let trailing = row()
             .key("trailing")
             .gap(6.0)
             .center_y()
             .a11y_hidden()
             .children(self.summary.map(|copy| text(copy).key("summary").font(p.meta()).color(p.muted())))
-            .child(icon(chevron_glyph, 14.0).key("chevron").color(c.icon_muted));
+            .child(chevron);
         let trigger_visual = p.k.interactive(
             row()
                 .w_full()
@@ -226,28 +241,35 @@ impl SettingsDisclosure {
                 inner
             });
         if let Some(toggle) = self.toggle {
-            disclosure = disclosure.on_toggle_handler(toggle);
+            // The whole change moves on the fold's spring: the fold, the card around it and
+            // everything below it travel together, so no edge lags another or turns back.
+            let reduced = p.reduced_motion;
+            disclosure = disclosure.on_toggle_handler(TxHandler::from_erased(move |s, tx| {
+                if !reduced {
+                    tx.motion(DISCLOSURE_SPRING);
+                }
+                toggle.call(s, tx);
+            }));
         }
         let (trigger, content) = disclosure.build_parts();
-        // Keep the keyed fold row mounted inside the growth stack so closing glides shut
-        // smoothly rather than vanishing abruptly: quicker shut than open, a plain short glide
-        // under Reduce Motion.
-        let glide = match (p.reduced_motion, self.open) {
-            (true, _) => motion::REDUCED.enter,
-            (false, true) => motion::DISCLOSURE.enter,
-            (false, false) => motion::DISCLOSURE.exit,
+        // A click toggles without lighting the focus ring; Tab still shows it.
+        let trigger = trigger.keyboard_focus_only();
+        // The rows keep their natural height inside a clipped fold whose height springs. Opening,
+        // they are uncovered from the top as the fold grows, fading in on the same spring.
+        // Closing, they stay whole and in place, cut by the fold's falling edge, and fade only
+        // in the last instant, so nothing ever shows below the card.
+        let fold_in = if p.reduced_motion {
+            Transition::opacity().springs(motion::REDUCED)
+        } else {
+            Transition::asymmetric(Transition::opacity(), Transition::identity().fade_last(FOLD_FADE))
+                .springs(SpringPair::new(DISCLOSURE_SPRING, DISCLOSURE_SPRING))
         };
         let fold = col()
             .key(format!("{}-fold", self.key))
             .w_full()
-            .fold_glide(glide)
-            .fold_feather(DISCLOSURE_FEATHER)
-            .children(content);
-        let growth = col()
-            .key(format!("{}-growth", self.key))
-            .w_full()
-            .growth(GrowthSpec::default())
-            .child(fold);
-        col().key(self.key).w_full().child(trigger).child(growth)
+            .clip_fade(0.0, 0.0, 0.0, DISCLOSURE_FEATHER)
+            .clip_fade_while_moving()
+            .children(content.map(|content| content.transition(fold_in)));
+        col().key(self.key).w_full().child(trigger).child(fold)
     }
 }

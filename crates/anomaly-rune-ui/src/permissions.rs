@@ -1,13 +1,18 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
-//! and the one thing to do about it. A row with something to do puts its status and button in two
-//! fixed columns on the right rail, so dots, words and buttons line up down the card, and every
-//! button is as wide as the widest ("Allow…" matches "Relaunch"); a granted row has nothing to
-//! do, so its status is the row's value and ends on the rail as values do. The header's count
-//! rolls only the digit that changed ("1 of 4" → "2 of 4"). Nothing animates at rest.
+//! and the one thing to do about it. Every row has the same two fixed columns on its right
+//! rail, a status column and an action column, so dots, words and buttons line up down the
+//! card, and every button is as wide as the widest ("Allow…" matches "Relaunch").
+//!
+//! The palette stays quiet: a pending row's word is muted ink beside a soft dot, and a granted
+//! row ends on a muted "✓ Granted" where its button was. Granting swaps things in place, never
+//! across the card: the pending status fades out where it stood, and the button cross-fades
+//! into the check inside the same right-aligned column. The header's count rolls only the digit
+//! that changed ("1 of 4" → "2 of 4"). Nothing animates at rest.
 
-use rune::{El, Icon, Tx, TxHandler, row, text};
+use rune::{Anim, Color, El, Icon, Transition, Tx, TxHandler, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
 
+use crate::motion::SWIFT;
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
 
@@ -23,6 +28,13 @@ const BUTTON_SLACK: f32 = 4.0;
 const PRESS_SCALE: f32 = 0.97;
 /// The header count's roll: quick, for a small inline number.
 const COUNT_ROLL: f32 = 0.35;
+/// The granted check beside its word.
+const CHECK_SIZE: f32 = 13.0;
+/// Between the check and "Granted".
+const CHECK_GAP: f32 = 4.0;
+/// How far a status mark leans from its tone toward the quiet icon ink: a hint of the tone,
+/// never a signal light.
+const QUIET_MARK: f32 = 0.45;
 
 /// Where a permission stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -138,7 +150,7 @@ impl PermissionRow {
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Large)
                 .build(p.k)
-                .key("action")
+                .key("action-btn")
                 .min_w(rail.button)
                 .label(said)
                 .keyboard_focus_only();
@@ -150,17 +162,35 @@ impl PermissionRow {
             }
             button
         });
-        let chip = status_chip(p, status);
-        let controls = match button {
-            Some(button) => row()
-                .key("rail")
-                .gap(RAIL_GAP)
+        let swap = swap_transition(p);
+        // Both columns keep their width in every state, so nothing beside them ever reflows.
+        let pending = (!status.is_granted()).then(|| {
+            row()
+                .key("pending-status")
                 .center_y()
-                .child(row().key("status-col").w(rail.status).center_y().child(chip))
-                .child(row().key("action-col").min_w(rail.action).justify_end().center_y().child(button)),
-            // No empty button-wide slot beside it: the status ends on the right rail.
-            None => row().key("rail").justify_end().center_y().child(chip),
+                .frame_motion(Anim::INSTANT)
+                .transition(swap)
+                .child(status_chip(p, status))
+        });
+        let status_col = row().key("status-col").w(rail.status).center_y().frame_motion(Anim::INSTANT).children(pending);
+        // The button and the check share one right-aligned slot: one fades out where the other
+        // fades in, neither travels.
+        let trailing = match button {
+            Some(button) => button.frame_motion(Anim::INSTANT).transition(swap),
+            None => granted_mark(p).transition(swap),
         };
+        let action_col = row()
+            .key("action-col")
+            .w(rail.action)
+            .min_w(rail.action)
+            .justify_end()
+            .center_y()
+            .frame_motion(Anim::INSTANT)
+            .child(trailing);
+        // Each column holds its own place (a layout-only lock, so the button's hover and press
+        // colours keep their springs).
+        let controls =
+            row().key("rail").gap(RAIL_GAP).center_y().frame_motion(Anim::INSTANT).child(status_col).child(action_col);
         SettingsRow::new(self.key, self.title)
             .icon(self.icon)
             .description(self.purpose)
@@ -172,7 +202,8 @@ impl PermissionRow {
 }
 
 /// The two right-hand columns every row shares: the widest status chip, and the widest
-/// default action button (`button`) with room for its ring (`action`).
+/// default action button (`button`) with room for its ring (`action`), which also holds the
+/// granted check.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rail {
     status: f32,
@@ -185,25 +216,67 @@ impl Rail {
         let widest = |labels: &mut dyn Iterator<Item = &str>, style| {
             labels.map(|label| rune::text::measure(label, &[], style, None).0).fold(0.0_f32, f32::max)
         };
-        let words = widest(&mut PermissionStatus::ALL.iter().map(|s| s.label()), p.tag());
+        let pending = PermissionStatus::ALL.iter().filter(|s| !s.is_granted());
+        let words = widest(&mut pending.map(|s| s.label()), chip_font(p));
         let actions = widest(&mut PermissionStatus::ALL.iter().filter_map(|s| s.action()), p.strong());
+        let granted = CHECK_SIZE + CHECK_GAP + widest(&mut std::iter::once(PermissionStatus::Granted.label()), chip_font(p));
         let button = (actions + 2.0 * BUTTON_PX).ceil();
-        Self { status: (p.m.dot + CHIP_GAP + words).ceil(), button, action: button + BUTTON_SLACK }
+        let action = (button + BUTTON_SLACK).max(granted.ceil());
+        Self { status: (p.m.dot + CHIP_GAP + words).ceil(), button, action }
     }
 }
 
-/// A static status dot and its word. Nothing here loops: a checklist at rest draws no frames.
+/// How a status or the row's button swaps in place: a quick fade, nothing moves.
+fn swap_transition(p: Paint) -> Transition {
+    if p.reduced_motion {
+        Transition::opacity().springs(crate::motion::REDUCED)
+    } else {
+        Transition::opacity().springs(SWIFT)
+    }
+}
+
+/// A status word: the row description's size, in muted ink.
+fn chip_font(p: Paint) -> rune::TextStyle {
+    p.description()
+}
+
+/// A status tone's mark, leaned toward the quiet icon ink so it hints rather than shouts.
+fn quiet_mark(p: Paint, tone: Tone) -> Color {
+    p.tone_mark(tone).mix(p.k.c.icon_faint, QUIET_MARK)
+}
+
+/// A soft status dot and its muted word. Nothing here loops: a checklist at rest draws no
+/// frames. A granted status is [`granted_mark`] instead.
 pub fn status_chip(p: Paint, status: PermissionStatus) -> El {
-    let tone = status.tone();
+    if status.is_granted() {
+        return granted_mark(p);
+    }
+    let dot = rune::el()
+        .key("dot")
+        .size(p.m.dot, p.m.dot)
+        .radius(p.m.dot / 2.0)
+        .fill(quiet_mark(p, status.tone()))
+        .a11y_hidden();
     row()
         .key("status")
         .gap(CHIP_GAP)
         .center_y()
-        .child(p.dot(tone))
-        .child(text(status.label()).key("status-label").font(p.tag()).color(p.tone(tone)))
+        .child(dot)
+        .child(text(status.label()).key("status-label").font(chip_font(p)).color(p.muted()))
         .a11y_hidden()
 }
 
+/// "✓ Granted": a muted check and word, where a pending row's button stands.
+fn granted_mark(p: Paint) -> El {
+    row()
+        .key("granted-mark")
+        .gap(CHECK_GAP)
+        .center_y()
+        .frame_motion(Anim::INSTANT)
+        .child(icon(p.k.glyph.check, CHECK_SIZE).key("granted-check").color(quiet_mark(p, Tone::Success)))
+        .child(text(PermissionStatus::Granted.label()).key("granted-label").font(chip_font(p)).color(p.muted()))
+        .a11y_hidden()
+}
 /// A section of [`PermissionRow`]s whose header count is derived directly from its rows so the
 /// count can never drift out of sync with the rows' statuses.
 pub struct PermissionChecklist {
@@ -239,10 +312,10 @@ impl PermissionChecklist {
         let granted = self.rows.iter().filter(|row| row.status.is_granted()).count();
         let done = granted == total && total > 0;
         // One phrase in every state, so granting a permission rolls only the digit that moved,
-        // and the last one turns the count green rather than swapping the words.
+        // and the last one lifts the count from faint to muted ink rather than swapping words.
         let count = RollingText::new(format!("{}-count", self.key), format!("{granted} of {total} granted"))
             .font(p.tabular(p.meta()))
-            .color(if done { p.success() } else { p.faint() })
+            .color(if done { p.muted() } else { p.faint() })
             .duration(COUNT_ROLL)
             .reduced_motion(p.reduced_motion)
             .build(p.k);
