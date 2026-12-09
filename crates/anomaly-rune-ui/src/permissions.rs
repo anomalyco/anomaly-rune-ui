@@ -138,7 +138,7 @@ impl PermissionRow {
                 .min_w(rail.button)
                 .label(said);
             if let Some(act) = self.action {
-                button = button.on_press_handler(act);
+                button = button.on_press(act);
             }
             button
         });

@@ -344,7 +344,7 @@ impl AboutPane {
                 .build(p.k)
                 .key("update-action");
             if enabled && let Some(check) = self.on_update.take() {
-                button = button.on_press_handler(check);
+                button = button.on_press(check);
             }
             let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
             section = section.row(

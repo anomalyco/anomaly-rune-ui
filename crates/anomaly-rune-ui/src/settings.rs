@@ -267,7 +267,7 @@ impl SettingsRow {
                     .checked(on)
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.k.c.border_focus)
-                    .on_press_handler(handler);
+                    .on_press(handler);
                 if let Some(said) = said {
                     built = built.description(said);
                 }
@@ -278,7 +278,7 @@ impl SettingsRow {
                     .label(self.title)
                     .focusable(true)
                     .focus_ring(2.0, -2.0, p.k.c.border_focus)
-                    .on_press_handler(handler);
+                    .on_press(handler);
                 if let Some(said) = said {
                     built = built.description(said);
                 }

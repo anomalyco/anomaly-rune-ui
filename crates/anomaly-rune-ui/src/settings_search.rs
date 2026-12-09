@@ -359,7 +359,7 @@ impl<S: 'static> SettingsSearch<S> {
                     .continuous_corners()
                     .focusable(true)
                     .focus_ring(2.0, 0.0, c.border_focus)
-                    .on_press_handler(open)
+                    .on_press(open)
                     .child(surface::mini_caps(p, "keys", &keys, CAP_H)),
                 surface::tint(p, 0.06, 0.04),
                 surface::tint(p, 0.1, 0.07),

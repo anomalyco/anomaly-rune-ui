@@ -168,7 +168,7 @@ fn app() -> App<Studio> {
     native_gpu(
         App::new(spec())
             .chrome(Chrome { full_size_content: true, traffic_lights: Some((25.0, 25.0)), drag_regions: true })
-            .window_options(WindowOptions { min_size: Some(WINDOW.min), resizable: true, ..Default::default() }),
+            .window_options(WindowOptions::default().min_size(WINDOW.min).resizable(true)),
     )
 }
 

@@ -131,7 +131,7 @@ impl NavItem {
             item = item.current(Current::Page);
         }
         if let Some(press) = self.press {
-            item = item.on_press_handler(press);
+            item = item.on_press(press);
         }
         item.focusable(true).focus_selected(on).focus_ring(2.0, -(half + 2.0), c.border_focus)
     }

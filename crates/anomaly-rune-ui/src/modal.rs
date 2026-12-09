@@ -201,7 +201,7 @@ fn close_button(p: Paint, close: TxHandler) -> El {
             .continuous_corners()
             .focusable(true)
             .focus_ring(2.0, 0.0, c.border_focus)
-            .on_press_handler(close)
+            .on_press(close)
             .child(icon(k.glyph.close, CLOSE_GLYPH).key("glyph").color(c.icon_muted).a11y_hidden()),
         tint(k, 0.07, 0.05),
         tint(k, 0.11, 0.08),
