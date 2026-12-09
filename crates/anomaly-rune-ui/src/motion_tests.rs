@@ -132,7 +132,9 @@ fn the_shortcut_overlay_has_no_motion() {
 #[test]
 fn a_sliding_selection_leads_with_its_front_edge() {
     const { assert!(LEAD.duration < TRAIL.duration) };
-    assert_eq!((LEAD.duration, TRAIL.duration), (0.15, 0.22));
+    assert_eq!((LEAD.duration, TRAIL.duration), (0.11, 0.28));
+    let ratio = TRAIL.duration / LEAD.duration;
+    assert!(ratio >= 2.5, "the stretch reads at a glance: the trail takes {ratio:.2}× the lead");
     assert_eq!(LEAD.bounce, 0.0, "the front edge never overshoots its target");
     assert_eq!(TRAIL.bounce, 0.0, "the back edge gathers in without a wobble");
 }

@@ -14,7 +14,10 @@
 //! - **Frosted glass for what floats** ([`SurfaceLevel::Floating`] and [`SurfaceLevel::Overlay`]):
 //!   the window behind is blurred ([`El::backdrop_blur`]) under a dense, nearly opaque tint, so
 //!   the colour of what sits underneath breathes through while the words on the glass keep their
-//!   full contrast. Under Reduce Transparency Rune skips the blur and the tint alone carries it.
+//!   full contrast. An overlay that holds a whole task (a modal, the command palette) is the
+//!   densest glass on the tightest blur: bright headings and focus rings behind it never smear
+//!   into grey blotches under its rows. Under Reduce Transparency Rune skips the blur and the
+//!   tint alone carries it.
 //!
 //! ```ignore
 //! let card = surface::apply(col().key("card"), p, SurfaceLevel::Card, p.m.radii.lg);
@@ -58,11 +61,13 @@ impl SurfaceLevel {
     }
 
     /// How far the window behind is blurred, in points (CSS `backdrop-filter: blur()`): only
-    /// the glass levels blur; the page and its cards are opaque.
+    /// the glass levels blur; the page and its cards are opaque. The overlay's tint is dense
+    /// enough to carry it, so its blur stays tight: a wide one only spreads whatever bright shape
+    /// sits behind into a muddy smudge across the rows.
     pub fn backdrop_blur(self) -> Option<f32> {
         match self {
-            Self::Floating => Some(24.0),
-            Self::Overlay => Some(28.0),
+            Self::Floating => Some(18.0),
+            Self::Overlay => Some(14.0),
             Self::Panel | Self::Card => None,
         }
     }
@@ -122,9 +127,10 @@ impl SurfaceLevel {
 pub const RIM: f32 = 0.5;
 
 /// The glass tint's opacity as `(dark, light)`: dense enough that the blurred window reads as a
-/// soft wash of colour, never as shapes competing with the words on top.
-pub const GLASS_FLOATING: (f32, f32) = (0.86, 0.88);
-pub const GLASS_OVERLAY: (f32, f32) = (0.90, 0.94);
+/// soft wash of colour, never as shapes competing with the words on top. An overlay is nearly
+/// solid: only a breath of the window's colour comes through.
+pub const GLASS_FLOATING: (f32, f32) = (0.92, 0.93);
+pub const GLASS_OVERLAY: (f32, f32) = (0.97, 0.97);
 
 /// Where a pane header's hairline fades in as the body scrolls under it, in points of scroll:
 /// invisible at rest, whole once a row has slipped under the header.

@@ -78,11 +78,14 @@ fn only_floating_and_overlay_surfaces_are_frosted_glass() {
         let (Some(near), Some(high)) = (floating.backdrop_blur(), overlay.backdrop_blur()) else {
             panic!("the glass levels blur what is behind them");
         };
-        assert!(near >= 16.0 && near < high && high <= 32.0, "a softbox-wide blur that deepens as a surface rises");
+        // A soft blur near the pointer; a tighter one under the overlay, whose dense tint carries
+        // it, so a bright shape behind never spreads into a smudge under its rows.
+        assert!((16.0..=20.0).contains(&near), "floating blur {near}");
+        assert!((10.0..=16.0).contains(&high) && high < near, "overlay blur {high}");
         // Dense enough to read as a surface, open enough for the window's colour to breathe.
         for level in [floating, overlay] {
             let a = level.fill(p).a;
-            assert!((0.85..=0.95).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
+            assert!((0.90..=0.98).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
         }
         assert!(overlay.fill(p).a > floating.fill(p).a, "an overlay holding a whole task is the denser glass");
     }
@@ -107,6 +110,22 @@ fn words_on_the_glass_keep_their_contrast_over_any_backdrop() {
                 let quiet = wcag(p.muted(), glass);
                 assert!(quiet >= 4.5, "{level:?} dark={}: muted text {quiet:.2}:1", p.dark());
             }
+        }
+    }
+}
+
+#[test]
+fn a_bright_heading_or_focus_ring_behind_the_overlay_leaves_no_blotch() {
+    use crate::color::delta_e;
+    // The page behind ⌘K: its background, a white heading and a blue focus ring. Through the
+    // overlay's glass, each may tint it no more than a hair apart from the plain page.
+    for p in paints() {
+        let c = &p.k.c;
+        let calm = glass_over(SurfaceLevel::Overlay.fill(p), c.bg_base);
+        for bright in [c.text_base, c.border_focus, Color::WHITE, Color::BLACK] {
+            let smudge = glass_over(SurfaceLevel::Overlay.fill(p), bright);
+            let seen = delta_e(calm, smudge);
+            assert!(seen < 0.035, "dark={}: {bright:?} shows through as {seen:.3}", p.dark());
         }
     }
 }

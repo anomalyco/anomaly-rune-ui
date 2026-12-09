@@ -43,6 +43,10 @@ pub const INSET: f32 = 2.0;
 pub const COMPACT_PX: f32 = 3.0;
 /// How long an unselected label takes to dim again after the pointer leaves it.
 const HOVER_OUT: f32 = 0.10;
+/// The dark pill's white fill and its top catch-light: lit enough that the pill, and the
+/// stretch as it travels, read at a glance against the recessed groove.
+pub(crate) const PILL_DARK: f32 = 0.14;
+pub(crate) const PILL_GLINT_DARK: f32 = 0.09;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Width {
@@ -323,7 +327,7 @@ fn recess(groove: El, p: Paint) -> El {
 fn pill(p: Paint, h: f32, radius: f32) -> El {
     let dark = p.dark();
     let (top, bottom) = surface::control_rim(p);
-    let fill = if dark { Color::WHITE.alpha(0.10) } else { p.k.c.bg_base };
+    let fill = if dark { Color::WHITE.alpha(PILL_DARK) } else { p.k.c.bg_base };
     let (contact, lift) = if dark { (0.36, 0.20) } else { (0.08, 0.06) };
     let mut pill = el()
         .h(h)
@@ -335,7 +339,12 @@ fn pill(p: Paint, h: f32, radius: f32) -> El {
         .box_shadow(Shadow { y: 1.0, blur: 1.5, color: Color::BLACK.alpha(contact), ..Shadow::default() })
         .a11y_hidden();
     if dark {
-        pill = pill.box_shadow(Shadow { y: 0.5, color: Color::WHITE.alpha(0.06), inset: true, ..Shadow::default() });
+        pill = pill.box_shadow(Shadow {
+            y: 0.5,
+            color: Color::WHITE.alpha(PILL_GLINT_DARK),
+            inset: true,
+            ..Shadow::default()
+        });
     }
     if p.reduced_motion { pill.motion(Spring::NONE) } else { pill.motion(motion::LEAD).lead(motion::LEAD, motion::TRAIL) }
 }

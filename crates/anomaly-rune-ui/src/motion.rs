@@ -48,11 +48,13 @@ pub const PRESS_SCALE: f32 = 0.97;
 /// Unlike an overlay, the release is the slower half: the press answers the finger at once, and
 /// the return is the part the eye follows.
 pub const POP_PRESS: SpringPair = SpringPair::new(Spring::new(0.14, 0.0), Spring::new(0.22, 0.0));
-/// A sliding selection's leading edge (the one facing where it travels): `0.15s`.
-pub const LEAD: Spring = Spring::new(0.15, 0.0);
-/// A sliding selection's trailing edge: `0.22s`, so the shape stretches toward its target and
-/// gathers in behind itself, like a drop of liquid crossing a groove.
-pub const TRAIL: Spring = Spring::new(0.22, 0.0);
+/// A sliding selection's leading edge (the one facing where it travels): `0.11s`, so it snaps
+/// ahead toward the pick.
+pub const LEAD: Spring = Spring::new(0.11, 0.0);
+/// A sliding selection's trailing edge: `0.28s`, two and a half times the lead, so the shape
+/// visibly stretches toward its target and gathers in behind itself, like a drop of liquid
+/// crossing a groove, without a bounce at either end.
+pub const TRAIL: Spring = Spring::new(0.28, 0.0);
 
 /// Gives a pressable `el` the tactile press: it sinks to [`PRESS_SCALE`] on [`POP_PRESS`] while
 /// held. Paint-only (layout and hit testing keep the resting size), and left off entirely under

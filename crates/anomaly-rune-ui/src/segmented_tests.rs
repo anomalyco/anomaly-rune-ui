@@ -209,9 +209,38 @@ fn a_click_glides_the_pill_stretching_ahead_then_settling_whole() {
     let mid = rect(&rt, "seg-pill");
     let target = rect(&rt, "seg-2");
     assert!(mid[0] > start[0] && mid[0] < target[0], "under way: {mid:?}");
-    assert!(mid[2] > start[2] + 1.0, "the leading edge runs ahead, so it stretches: {mid:?} from {start:?}");
+    assert!(mid[2] > start[2] + 2.0, "the leading edge runs ahead, so it stretches: {mid:?} from {start:?}");
     rt.frame(2.0);
     assert!(close(rect(&rt, "seg-pill"), target), "settles on the segment");
+}
+
+#[test]
+fn the_stretch_is_unmistakable_mid_flight() {
+    let mut rt = window(|s| s.shape = Shape::Equal);
+    let start = rect(&rt, "seg-pill");
+    rt.click("seg-2");
+    let travel = rect(&rt, "seg-2")[0] - start[0];
+    let mut widest = 0.0f32;
+    for at in 1..=60 {
+        rt.frame(at as f64 / 120.0);
+        widest = widest.max(rect(&rt, "seg-pill")[2] - start[2]);
+    }
+    // Crossing two segments, the lead runs well ahead of the trail: a stretch the eye catches
+    // at 120 Hz, a quarter of the way across at its widest.
+    assert!(widest > 2.0 && widest > 0.25 * travel, "stretches by {widest:.1} pt over {travel:.1} pt of travel");
+}
+
+#[test]
+fn the_dark_pill_reads_clearly_in_its_groove() {
+    use crate::color::lightness;
+    let p = paint(true);
+    let card = p.k.c.bg_base;
+    let groove = rune_kit::over(Color::BLACK.alpha(0.24), card);
+    let pill = rune_kit::over(Color::WHITE.alpha(PILL_DARK), groove);
+    let lift = lightness(pill) - lightness(groove);
+    assert!(lift >= 0.13, "the pill stands {lift:.3} above its groove");
+    // A crisp catch-light, never a stripe.
+    const { assert!(PILL_GLINT_DARK > 0.06 && PILL_GLINT_DARK < PILL_DARK) };
 }
 
 #[test]

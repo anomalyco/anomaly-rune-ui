@@ -10,7 +10,10 @@
 
 use std::rc::Rc;
 
-use rune::{Color, El, ScrollSpec, Shadow, Span, TextStyle, Tx, TxHandler, col, el, icon, rich, row, text};
+use rune::{
+    Anim, Color, El, PointerEvent, ScrollFade, ScrollSpec, Shadow, Span, Spring, TextStyle, Tx, WheelEvent, col, el,
+    icon, rich, row, text,
+};
 use rune_kit::{FieldMetrics, TextInput};
 
 use crate::motion;
@@ -36,7 +39,8 @@ const FOOT_H: f32 = 38.0;
 const HEADING_H: f32 = 28.0;
 /// Rows scroll past this, which lands mid-row in a long list so the cut reads as more below.
 const ROWS_MAX_H: f32 = 410.0;
-/// A long list fades out over this much at its foot.
+/// A long list fades over this much at an edge while rows hide past it: under the search line
+/// once scrolled, at the foot while more wait below.
 const FADE: f32 = 24.0;
 /// How far down the window the frame starts.
 const TOP: f32 = 96.0;
@@ -60,7 +64,7 @@ mod rank;
 mod state;
 
 pub use rank::{Match, rank, rank_with_subtitle};
-pub use state::{Hit, PaletteItem, PaletteKey, PaletteState, PaletteStep, RECENT, RECENT_LIMIT, search};
+pub use state::{Hit, POINTER_SLOP, PaletteItem, PaletteKey, PaletteState, PaletteStep, RECENT, RECENT_LIMIT, search};
 
 /// A row's element key.
 pub fn row_key(id: &str) -> String {
@@ -122,7 +126,21 @@ impl<S: 'static> CommandPalette<S> {
         let one_group = hits.windows(2).all(|pair| pair[0].section == pair[1].section);
         let show_headings = !(in_step && one_group);
 
-        let mut rows = col().key("palette-rows").role("listbox").label("Commands").w_full().padding(PAD).gap(1.0);
+        let park = Rc::clone(&self.access);
+        let mut rows = col()
+            .key("palette-rows")
+            .role("listbox")
+            .label("Commands")
+            .w_full()
+            .padding(PAD)
+            .gap(1.0)
+            // A wheel or trackpad scroll slides rows under a resting pointer: they mustn't take
+            // the highlight from it. The scroll itself goes on to the viewport.
+            .on_wheel(move |s: &mut S, _: WheelEvent, tx: &mut Tx| {
+                park(s).park_pointer();
+                tx.live_only();
+                false
+            });
         let mut section = None;
         let mut headings = 0usize;
         for (at, hit) in hits.iter().enumerate() {
@@ -137,10 +155,14 @@ impl<S: 'static> CommandPalette<S> {
             rows = rows.child(empty(p, in_step));
         }
 
+        // Each edge fades only while rows hide past it: crisp top and bottom at rest, a linear
+        // fade under the search line once scrolled, and at the foot while more wait below.
+        let fades = list_height(hits.len(), headings) > ROWS_MAX_H;
         let mut scroll =
             col().key("palette-scroll").w_full().max_h(ROWS_MAX_H).scroll(ScrollSpec { stick_bottom: false }).child(rows);
-        if list_height(hits.len(), headings) > ROWS_MAX_H {
-            scroll = scroll.clip_fade(0.0, 0.0, 0.0, FADE);
+        if fades {
+            // A row the keyboard brings into view stops clear of the fade.
+            scroll = scroll.scroll_fade(ScrollFade::strength(FADE).linear()).scroll_margin(FADE);
         }
 
         let frame = col()
@@ -187,6 +209,7 @@ impl<S: 'static> CommandPalette<S> {
                 PaletteKey::Moved { id, .. } => {
                     tx.local_only();
                     tx.instant();
+                    tx.color_motion(Spring::NONE);
                     tx.scroll_into_view(row_key(&id));
                     true
                 }
@@ -305,16 +328,19 @@ impl<S: 'static> CommandPalette<S> {
             .continuous_corners()
             .center_y()
             .fill(if on { surface::tint(p, 0.075, 0.055) } else { Color::TRANSPARENT })
-            .on_hover_handler(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
-                let st = hover(s);
-                if st.selected(usize::MAX) == Some(at) {
-                    tx.live_only();
-                } else {
+            // The highlight lands on the row in the next frame; it never fades between rows.
+            .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            // Only a pointer that really moves takes the highlight: rows the keyboard or a scroll
+            // slides under a resting pointer leave it where it was.
+            .on_pointer_move_local(move |s: &mut S, ev: PointerEvent, tx: &mut Tx| {
+                if hover(s).pointer_over(at, [ev.window_x, ev.window_y]) {
                     tx.local_only();
                     tx.instant();
-                    st.select(at);
+                    tx.color_motion(Spring::NONE);
+                } else {
+                    tx.live_only();
                 }
-            }))
+            })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 if !submenu {
                     press(s).ran(&id);

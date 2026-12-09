@@ -21,7 +21,7 @@ pub use sidebar::SIDEBAR_SPRING;
 pub use sidebar::SidebarState;
 pub use sidebar::TRAFFIC_LIGHTS_END;
 
-use rune::{El, Icon, LiveRegion, Tx, TxHandler, col, el, icon, row, text};
+use rune::{El, Icon, LiveRegion, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::ShortcutRecorderState;
 use rune_kit::Switch;
 
@@ -406,7 +406,8 @@ pub fn caption(p: Paint, copy: impl Into<String>) -> El {
     text(copy.into()).key("caption").font(p.meta()).color(p.muted())
 }
 
-/// A settings page: its sections, `section_gap` apart.
+/// A settings page: its sections, `section_gap` apart. Picking another pane swaps the page on the
+/// next frame: the old one never lingers, fading, over the new one's words.
 pub fn page(p: Paint, key: impl Into<String>, sections: impl IntoIterator<Item = El>) -> El {
-    col().key(key).gap(p.m.section_gap).children(sections)
+    col().key(key).gap(p.m.section_gap).transition(Transition::none()).children(sections)
 }
