@@ -2,7 +2,7 @@
 
 mod about;
 mod appearance;
-mod general;
+pub mod general;
 pub mod modals;
 mod permissions;
 mod shortcuts;

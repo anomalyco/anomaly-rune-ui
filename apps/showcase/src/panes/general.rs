@@ -2,13 +2,27 @@
 //! disclosure, and a copy-path button), the update channel, and privacy.
 
 use anomaly_rune_ui::{
-    Channel, CopyButton, Paint, SettingsDisclosure, SettingsRow, SettingsSection, SettingsSelect, Toast, Tone, page,
+    Channel, CopyButton, Paint, Picker, PickerOption, SettingsDisclosure, SettingsRow, SettingsSection, Toast, Tone,
+    page,
 };
 use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
 use rune_theme_opencode::icons;
 
-use crate::state::{CONFLICT_POLICIES, LANGUAGES, SYNC_INTERVALS, Studio};
+use crate::state::{CONFLICT_POLICIES, LANGUAGE_IDS, LANGUAGES, SYNC_INTERVALS, Studio};
+
+/// The language picker's options: the system's language first, marked as such.
+pub fn language_options() -> Vec<PickerOption> {
+    LANGUAGE_IDS
+        .iter()
+        .zip(LANGUAGES)
+        .enumerate()
+        .map(|(index, (id, label))| {
+            let option = PickerOption::new(*id, label);
+            if index == 0 { option.detail("System") } else { option }
+        })
+        .collect()
+}
 
 pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     let g = &s.general;
@@ -19,10 +33,19 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.open_at = index)
         .build(p.k)
         .key("open-at-control");
-    let language = SettingsSelect::new("language", "Language", &LANGUAGES, g.language)
-        .open(g.language_open, |s: &mut Studio, open| s.general.language_open = open)
-        .on_select(|s: &mut Studio, index| s.general.language = index)
-        .build(p, layer);
+    let languages = language_options();
+    let language = Picker::new(
+        "language",
+        &languages,
+        LANGUAGE_IDS.get(g.language).copied(),
+        &g.language_picker,
+        |s: &mut Studio| &mut s.general.language_picker,
+    )
+    .label("Language")
+    .on_choose(|s: &mut Studio, id, _| {
+        s.general.language = LANGUAGE_IDS.iter().position(|l| *l == id).unwrap_or_default();
+    })
+    .build(p, layer);
 
     let app = SettingsSection::new("app", "App")
         .row(

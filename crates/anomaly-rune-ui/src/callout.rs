@@ -1,9 +1,10 @@
-//! A quiet status note: a few percent of the role's colour over the card, a hairline rim, a
+//! A quiet status note: a few percent of the role's colour over the card, a top-lit rim, a
 //! line icon in the role's ink, a medium title and a muted description. It sits on the card
 //! edge and its words on the rows' title rail, so a note under a card reads as part of the page.
 
 use rune::{El, Icon, TextStyle, col, el, icon, row, text};
 
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::{Paint, Tone};
 
 /// A callout's title: the row title's size at a true medium weight.
@@ -73,9 +74,9 @@ impl Callout {
     pub fn build(self, p: Paint) -> El {
         let c = &p.k.c;
         let m = p.m;
-        let (fill, rim, ink) = match p.state(self.tone) {
-            Some(state) => (state.bg, state.border, state.fg),
-            None => (c.layer_01, c.border_muted, c.icon_muted),
+        let (fill, (top, bottom), ink) = match p.state(self.tone) {
+            Some(state) => (state.bg, surface::callout_rim(p, state.border), state.fg),
+            None => (c.layer_01, SurfaceLevel::Card.rim(p), c.icon_muted),
         };
         // One outline family for every tone, so no note shouts louder by its glyph.
         let glyph = self.icon.unwrap_or(match self.tone {
@@ -116,7 +117,8 @@ impl Callout {
             .radius(m.radii.lg)
             .continuous_corners()
             .fill(fill)
-            .border(p.hair, rim)
+            // The same overhead light as the cards around it, in the note's own hue.
+            .border_gradient(surface::RIM, top, bottom)
             .child(lead)
             .child(copy)
     }

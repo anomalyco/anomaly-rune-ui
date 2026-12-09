@@ -6,12 +6,20 @@
 //! (status colours, radii, density, rails, keycaps, modal widths) is Rust here, checked at
 //! compile time where it can be and by the contrast and colour-vision tests where it can't.
 
+mod profiles;
+
 use std::sync::OnceLock;
 
-use rune::{Color, El, TextStyle, text};
+use rune::{Anim, Color, Curve, Easing, El, TextStyle, text};
 use rune_kit::{Kit, Radius, StateColors};
 
 use crate::color::{self, Accent, StatusPalette};
+use crate::motion;
+use crate::surface::{self, SurfaceLevel};
+
+pub use profiles::UTILITY;
+pub use profiles::VAULT;
+pub use profiles::WORKSPACE;
 
 pub use crate::color::wcag as contrast;
 pub use crate::layout::ShellLayout;
@@ -168,75 +176,6 @@ pub const PANEL_INSET: f32 = 8.0;
 /// The content panel's corner, drawn continuous.
 pub const PANEL_RADIUS: f32 = 10.0;
 
-pub const UTILITY: Metrics = Metrics {
-    gutter: 32.0,
-    section_gap: 24.0,
-    label_gap: 8.0,
-    row_px: 16.0,
-    row_py: 8.0,
-    row_gap: 24.0,
-    row_h: 48.0,
-    row_h_described: 60.0,
-    row_h_compact: 28.0,
-    header_h: HEADER_H,
-    icon: 16.0,
-    icon_lead: 28.0,
-    dot: 8.0,
-    sidebar_w: 220.0,
-    sidebar_px: 8.0,
-    segment_px: 8.0,
-    nav_gap: 4.0,
-    content_max: 720.0,
-    panel_inset: PANEL_INSET,
-    radii: Radii { xs: 2.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 10.0 },
-};
-
-pub const VAULT: Metrics = Metrics {
-    gutter: 28.0,
-    section_gap: 20.0,
-    label_gap: 6.0,
-    row_px: 14.0,
-    row_py: 6.0,
-    row_gap: 20.0,
-    row_h: 40.0,
-    row_h_described: 52.0,
-    row_h_compact: 26.0,
-    header_h: HEADER_H,
-    icon: 16.0,
-    icon_lead: 26.0,
-    dot: 7.0,
-    sidebar_w: 208.0,
-    sidebar_px: 6.0,
-    segment_px: 8.0,
-    nav_gap: 2.0,
-    content_max: 640.0,
-    panel_inset: PANEL_INSET,
-    radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 14.0 },
-};
-
-pub const WORKSPACE: Metrics = Metrics {
-    gutter: 40.0,
-    section_gap: 32.0,
-    label_gap: 10.0,
-    row_px: 20.0,
-    row_py: 10.0,
-    row_gap: 28.0,
-    row_h: 52.0,
-    row_h_described: 66.0,
-    row_h_compact: 30.0,
-    header_h: HEADER_H,
-    icon: 16.0,
-    icon_lead: 30.0,
-    dot: 8.0,
-    sidebar_w: 236.0,
-    sidebar_px: 10.0,
-    segment_px: 12.0,
-    nav_gap: 4.0,
-    content_max: 780.0,
-    panel_inset: PANEL_INSET,
-    radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 12.0 },
-};
-
 /// The settings window: the size it opens at and the smallest it gets.
 /// Below [`ShellLayout::COMPACT_NAV_WIDTH`] (`800` pt) the sidebar collapses to a top bar;
 /// below [`ShellLayout::STACKED_ROW_WIDTH`] (`520` pt) settings rows stack controls below copy.
@@ -363,6 +302,12 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     k.metrics.button = Some(buttons);
     // Popovers close on Escape wherever focus is, as menus and modals do.
     k.popover_escape = true;
+    // One motion grammar (see `crate::motion`): controls and overlays on SWIFT, folds on
+    // DISCLOSURE, hover arriving at once and leaving on a short ease-out.
+    k.motion.control = motion::SWIFT.enter;
+    k.motion.overlay = motion::SWIFT.enter;
+    k.motion.disclosure = motion::DISCLOSURE.enter;
+    k.motion = k.motion.hover_motion(Anim::INSTANT, Curve::tween(0.10, Easing::EASE_OUT));
     k
 }
 
@@ -561,13 +506,10 @@ impl Paint {
             .color(self.muted())
     }
 
-    /// The raised card surface on any element.
+    /// The raised card surface on any element: [`SurfaceLevel::Card`] under the shared overhead
+    /// light, on the large corner.
     pub fn surface(self, element: El) -> El {
-        let mut element = element.fill(self.k.c.bg_base).radius(self.m.radii.lg).continuous_corners();
-        for shadow in self.k.shadow_layers(&self.k.elevation.raised) {
-            element = element.box_shadow(shadow);
-        }
-        element
+        surface::apply(element, self, SurfaceLevel::Card, self.m.radii.lg)
     }
 
     /// A status dot in `tone`'s mark colour. Decoration: the text beside it says what it means.

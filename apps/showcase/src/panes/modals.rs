@@ -2,8 +2,8 @@
 //! panel, so the sidebar beside it stays live.
 
 use anomaly_rune_ui::{
-    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, ScrimBounds, SettingsRow, SettingsSection, Toast, keycaps,
-    page,
+    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle, ScrimBounds, SettingsRow,
+    SettingsSection, Toast, keycaps, page,
 };
 use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, TextInput};
@@ -64,14 +64,27 @@ pub fn render(s: &Studio, p: Paint) -> El {
 
 fn close(s: &mut Studio) {
     s.modal = None;
+    s.form.visibility_picker.close();
+}
+
+/// Who sees a renamed workspace: the form modal's field picker.
+pub fn visibility_options() -> Vec<PickerOption> {
+    vec![
+        PickerOption::new("private", "Private").detail("Only you"),
+        PickerOption::new("team", "Team").detail("Everyone at Anomaly"),
+        PickerOption::new("link", "Anyone with the link"),
+        PickerOption::new("public", "Public").detail("Coming soon").disabled(true),
+    ]
 }
 
 /// Mounts the open modal, if any.
 pub fn mount(s: &Studio, p: Paint, layer: &mut Vec<El>) {
     let Some(kind) = s.modal else { return };
+    // A picker's listbox opens over the modal that holds it, so it mounts after it.
+    let mut popups = Vec::new();
     let panel = match kind {
         ModalKind::Confirm => confirm(p),
-        ModalKind::Form => form(s, p),
+        ModalKind::Form => form(s, p, &mut popups),
         ModalKind::Reference => reference(p),
     };
     ModalSheet::new("modal", panel)
@@ -80,7 +93,8 @@ pub fn mount(s: &Studio, p: Paint, layer: &mut Vec<El>) {
         .click_outside(kind != ModalKind::Confirm)
         .focus_return(kind.trigger_key())
         .on_close(close)
-        .mount(p, layer)
+        .mount(p, layer);
+    layer.extend(popups);
 }
 
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
@@ -165,8 +179,20 @@ fn confirm(p: Paint) -> El {
         .build(p)
 }
 
-fn form(s: &Studio, p: Paint) -> El {
+fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
     let f = &s.form;
+    let visibility = visibility_options();
+    let picker = Picker::new(
+        "visibility",
+        &visibility,
+        Some(&f.visibility),
+        &f.visibility_picker,
+        |s: &mut Studio| &mut s.form.visibility_picker,
+    )
+    .style(PickerStyle::Field)
+    .label("Visibility")
+    .on_choose(|s: &mut Studio, id, _| s.form.visibility = id.to_owned())
+    .build(p, popups);
     let field = |key: &str, label: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut rune::TextEdit| {
         let input = TextInput::new(edit)
             .large()
@@ -189,7 +215,15 @@ fn form(s: &Studio, p: Paint) -> El {
         .px(p.m.row_px)
         .gap(14.0)
         .child(field("name", "Name", &f.name, "Workspace name", |s| &mut s.form.name))
-        .child(field("note", "Description", &f.note, "Optional", |s| &mut s.form.note));
+        .child(field("note", "Description", &f.note, "Optional", |s| &mut s.form.note))
+        .child(
+            col()
+                .key("visibility-group")
+                .w_full()
+                .gap(6.0)
+                .child(text("Visibility").key("label").font(p.label()).color(p.muted()).a11y_hidden())
+                .child(picker),
+        );
     let notify = well(p, "notify-well").child(
         SettingsRow::new("notify-row", "Tell collaborators")
             .description("They see the new name the next time they open it.")

@@ -26,6 +26,7 @@ use rune_headless::ShortcutRecorderState;
 use rune_kit::Switch;
 
 use crate::shortcut_recorder::problem;
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::{Paint, SECTION_LABEL_LINE, Tone};
 
 /// Narrower than this, a non-stacked row lets flex-wrap break controls below copy rather than
@@ -312,7 +313,7 @@ impl SettingsCard {
     pub fn build(self, p: Paint) -> El {
         let radius = p.m.radii.lg;
         let last = self.rows.len().saturating_sub(1);
-        let mut card = p.surface(col().key(self.key));
+        let mut card = surface::apply(col().key(self.key), p, SurfaceLevel::Card, radius);
         for (index, row) in self.rows.into_iter().enumerate() {
             if index > 0 {
                 card = card.child(

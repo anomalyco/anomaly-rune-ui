@@ -1,0 +1,131 @@
+//! One motion grammar for every overlay and control: critically damped springs (no bounce,
+//! nothing overshoots), exits a fifth to a quarter quicker than entrances, and surfaces that
+//! grow out of whatever opened them.
+//!
+//! - **Asymmetric springs.** An entrance has to be seen; an exit only has to get out of the
+//!   way, so every [`SpringPair`] here leaves faster than it arrives.
+//! - **Origin-aware.** A popover scales about the corner that faces its trigger
+//!   ([`anchor_for`]) and glides a few points away from it ([`popover_offset`]), so it reads as
+//!   coming out of the control and shrinks back into it. Springs retarget mid-flight, so a quick
+//!   reopen reverses smoothly instead of restarting.
+//! - **Frequency-aware.** A context menu opens in the frame it is asked for; a shortcut overlay
+//!   (⌘K) has no motion at all.
+//! - **Reduce Motion.** Every constructor drops scale and travel for a crisp opacity-only fade
+//!   ([`REDUCED`]) when [`Paint::reduced_motion`] is set.
+
+use rune::{Align, Effect, Side, Spring, SpringPair, Transition, Vec2};
+
+use crate::theme::Paint;
+
+/// Dialogs and modals, switch thumbs, a picker's chevron: `0.20s` in, `0.15s` out.
+pub const SWIFT: SpringPair = SpringPair::new(Spring::new(0.20, 0.0), Spring::new(0.15, 0.0));
+/// Pointer-opened popovers, pickers and dropdowns: `0.22s` in, `0.16s` out.
+pub const SNAP: SpringPair = SpringPair::new(Spring::new(0.22, 0.0), Spring::new(0.16, 0.0));
+/// High-frequency context menus: open in the frame asked for, leave on a crisp `0.18s` fade.
+pub const MENU: SpringPair = SpringPair::new(Spring::NONE, Spring::new(0.18, 0.0));
+/// Larger travel (the sidebar's glide, toasts): `0.30s` in, `0.24s` out.
+pub const SETTLE: SpringPair = SpringPair::new(Spring::new(0.30, 0.0), Spring::new(0.24, 0.0));
+/// Feathered folds inside cards: `0.20s` open, `0.15s` shut.
+pub const DISCLOSURE: SpringPair = SpringPair::new(Spring::new(0.20, 0.0), Spring::new(0.15, 0.0));
+/// Reduce Motion: an opacity-only `0.15s` fade both ways.
+pub const REDUCED: SpringPair = SpringPair::new(Spring::new(0.15, 0.0), Spring::new(0.15, 0.0));
+
+/// How much an entering surface is scaled down when it starts: just enough to read as growing.
+pub const ENTER_SCALE: f32 = 0.96;
+/// How far a popover glides out of its trigger.
+pub const POPOVER_TRAVEL: f32 = 4.0;
+/// Where along a side a start- or end-aligned popover grows from: close to the corner, not on
+/// it, so the scale reads as coming out of the trigger's body rather than its outer corner.
+const CORNER: f32 = 0.12;
+
+/// The Reduce Motion form of every transition here: a plain fade.
+fn reduced() -> Transition {
+    Transition::opacity().springs(REDUCED)
+}
+
+/// A modal's scrim: a fade on [`SWIFT`], in step with [`modal_panel`].
+pub fn modal_scrim(p: Paint) -> Transition {
+    if p.reduced_motion {
+        return reduced();
+    }
+    Transition::opacity().springs(SWIFT)
+}
+
+/// A modal's sheet: it grows from `0.96` about its centre and fades in on the same springs as
+/// [`modal_scrim`], so backdrop and sheet breathe as one surface.
+pub fn modal_panel(p: Paint) -> Transition {
+    if p.reduced_motion {
+        return reduced();
+    }
+    Transition::scale_anchor(ENTER_SCALE, Vec2::new(0.5, 0.5)).springs(SWIFT)
+}
+
+/// The transform origin of a surface placed on `side` of its trigger and aligned `align` along
+/// that side, in units of the surface's own size: the point that faces the trigger.
+///
+/// Below a trigger the surface grows down from its top edge (`y = 0`), above it up from its
+/// bottom edge (`y = 1`); beside it, out from the edge nearest the trigger. Along the side, a
+/// start-aligned surface grows from near its start corner, a centred one from its middle.
+pub fn anchor_for(side: Side, align: Align) -> Vec2 {
+    let along = match align {
+        Align::Start => CORNER,
+        Align::Center => 0.5,
+        Align::End => 1.0 - CORNER,
+    };
+    match side {
+        Side::Bottom => Vec2::new(along, 0.0),
+        Side::Top => Vec2::new(along, 1.0),
+        Side::Right => Vec2::new(0.0, along),
+        Side::Left => Vec2::new(1.0, along),
+    }
+}
+
+/// Where a popover on `side` of its trigger starts: [`POPOVER_TRAVEL`] points back toward the
+/// trigger, so it emerges away from it.
+pub fn popover_offset(side: Side) -> Vec2 {
+    match side {
+        Side::Bottom => Vec2::new(0.0, -POPOVER_TRAVEL),
+        Side::Top => Vec2::new(0.0, POPOVER_TRAVEL),
+        Side::Left => Vec2::new(POPOVER_TRAVEL, 0.0),
+        Side::Right => Vec2::new(-POPOVER_TRAVEL, 0.0),
+    }
+}
+
+/// A pointer-opened popover, picker or dropdown: grows from `0.96` about the corner facing its
+/// trigger, glides out [`POPOVER_TRAVEL`] points and fades in on [`SNAP`]; leaves the same way,
+/// quicker, back into the trigger.
+pub fn popover(p: Paint, side: Side, align: Align) -> Transition {
+    if p.reduced_motion {
+        return reduced();
+    }
+    let travel = popover_offset(side);
+    Transition::scale_anchor(ENTER_SCALE, anchor_for(side, align))
+        .combined(Transition::offset(travel.x, travel.y))
+        .springs(SNAP)
+}
+
+/// A context menu: whole in the frame it opens, then a crisp shrink-and-fade toward its
+/// trigger on close ([`MENU`]).
+pub fn menu(p: Paint, side: Side, align: Align) -> Transition {
+    let removal = if p.reduced_motion {
+        Effect::opacity(0.0)
+    } else {
+        Effect { scale: ENTER_SCALE, anchor: anchor_for(side, align), ..Effect::opacity(0.0) }
+    };
+    let exit = if p.reduced_motion { REDUCED.exit } else { MENU.exit };
+    Transition {
+        insertion: Effect::IDENTITY,
+        removal,
+        springs: SpringPair::new(Spring::NONE, exit),
+        ..Transition::identity()
+    }
+}
+
+/// A keyboard-summoned overlay (⌘K): no motion either way, so typing never waits on a fade.
+pub fn shortcut_overlay() -> Transition {
+    Transition::none()
+}
+
+#[cfg(test)]
+#[path = "motion_tests.rs"]
+mod tests;

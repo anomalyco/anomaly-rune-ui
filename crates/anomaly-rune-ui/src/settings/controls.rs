@@ -1,5 +1,6 @@
 //! Settings controls that sit inside cards: [`SettingsSelect`] (wrapping `rune_kit::Select`
-//! with full listbox accessibility) and [`SettingsDisclosure`] (smooth `0.18s` feathered fold).
+//! with full listbox accessibility) and [`SettingsDisclosure`] (a feathered fold on
+//! [`motion::DISCLOSURE`]).
 
 use std::rc::Rc;
 
@@ -7,10 +8,12 @@ use rune::{El, GrowthSpec, Icon, Spring, Tx, TxHandler, col, el, icon, row, text
 use rune_headless::Disclosure;
 use rune_kit::{Placement, Select, SelectAppearance};
 
+use crate::motion;
 use crate::theme::Paint;
 
-/// Critically-damped `0.18s` spring for collapsible settings sub-sections.
-pub const DISCLOSURE_SPRING: Spring = Spring::new(0.18, 0.0);
+/// Critically-damped `0.20s` spring for collapsible settings sub-sections
+/// ([`motion::DISCLOSURE`]'s entrance).
+pub const DISCLOSURE_SPRING: Spring = motion::DISCLOSURE.enter;
 /// Depth of the moving bottom-edge feather while a disclosure folds open or shut.
 pub const DISCLOSURE_FEATHER: f32 = 12.0;
 
@@ -109,7 +112,7 @@ impl<S: 'static> SettingsSelect<S> {
     }
 }
 
-/// A smooth, feathered disclosure sub-section (`0.18s` critically-damped [`El::fold_glide`] +
+/// A smooth, feathered disclosure sub-section (`0.20s` critically-damped [`El::fold_glide`] +
 /// [`El::fold_feather`]) backed by [`rune_headless::Disclosure`] for full `aria-expanded`,
 /// `aria-controls`, and `role="region"` accessibility. Fits cleanly inside a [`crate::SettingsCard`]
 /// or standalone below a card.
@@ -227,11 +230,17 @@ impl SettingsDisclosure {
         }
         let (trigger, content) = disclosure.build_parts();
         // Keep the keyed fold row mounted inside the growth stack so closing glides shut
-        // smoothly on DISCLOSURE_SPRING rather than vanishing abruptly.
+        // smoothly rather than vanishing abruptly: quicker shut than open, a plain short glide
+        // under Reduce Motion.
+        let glide = match (p.reduced_motion, self.open) {
+            (true, _) => motion::REDUCED.enter,
+            (false, true) => motion::DISCLOSURE.enter,
+            (false, false) => motion::DISCLOSURE.exit,
+        };
         let fold = col()
             .key(format!("{}-fold", self.key))
             .w_full()
-            .fold_glide(DISCLOSURE_SPRING)
+            .fold_glide(glide)
             .fold_feather(DISCLOSURE_FEATHER)
             .children(content);
         let growth = col()

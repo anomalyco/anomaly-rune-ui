@@ -72,14 +72,19 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 
 ```
 crates/anomaly-rune-ui/src/
-  theme.rs             Paint, Metrics, density profiles, cached Kit, tones, surfaces
+  theme.rs             Paint, Metrics, cached Kit, tones, motion tokens on the kit
+  theme/profiles.rs    The Utility, Vault and Workspace density profiles
+  surface.rs           SurfaceLevel (Panel, Card, Floating, Overlay): one top-lit rim and shadow set
+  motion.rs            SWIFT/SNAP/MENU/SETTLE/DISCLOSURE springs; modal, popover and menu transitions
+  picker.rs            Picker (Inline and Field), its anchored top-lit listbox and keyboard handling
+  picker/state.rs      PickerState (open, highlight, type-ahead) and PickerOption
   color.rs             Status inks, washes and signals; WCAG, Stevens Φ and CVD maths
   layout.rs            ShellLayout breakpoints read from the layout tree
   callout.rs           Callout: a quiet tinted status note on the card edge
   settings.rs          SettingsRow / Card / Section, page, caption
   settings/shell.rs    Responsive SettingsShell (<800pt topbar), NavItem, nav_group, scroll_body
   settings/sidebar.rs  SidebarState, the seam's resize handle and the floating sidebar toggle
-  settings/controls.rs SettingsSelect (over rune_kit::Select), SettingsDisclosure (0.18s fold)
+  settings/controls.rs SettingsSelect (over rune_kit::Select), SettingsDisclosure (0.20s fold)
   settings_search.rs   Inline Settings search with fuzzy highlights and 1.2s jump-to-row flash
   toast.rs             Sonner-style ToastHost & ToastOverlay (hover-spread, pause, pulse, actions)
   copy.rs              CopyButton with 1.2s spring checkmark morph over rune_kit::CopyButtonState
@@ -102,6 +107,15 @@ rather than a raw `Kit`, so a density or appearance change reaches every one of 
 **The kit** is `rune_theme_opencode::kit(dark)` with Anomaly's overrides applied in Rust: calm
 status colours, the profile's radii and segment padding, label-sized segments, and Escape
 closing popovers wherever focus is. It's built once per (appearance, profile, colour space) and cached in a static.
+
+**Light.** Every raised surface is lit from above: a half-point rim brighter along its top edge
+than its bottom, a faint catch-light inside the top edge in dark, and shadows that lengthen
+with height. `surface::apply(el, p, SurfaceLevel::Card, radius)` draws it; the panel, cards,
+pickers and callouts all use it.
+
+**Motion.** Springs never bounce, and exits run 20–27% faster than entrances. Popovers scale
+from the corner facing their trigger and glide out 4 pt. Context menus open in the frame they're
+asked for, and ⌘K has no motion at all. Under Reduce Motion everything becomes a 0.15 s fade.
 
 **Colour.** The neutrals are OpenCode's exactly. Each status role has three materials: an ink
 for words and line icons, an 8% wash and 20% rim of its signal over the card for callouts and

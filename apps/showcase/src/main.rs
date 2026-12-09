@@ -42,6 +42,14 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
+/// The General pane with its language picker open and the keyboard's highlight one row down.
+fn open_language_picker(s: &mut Studio) {
+    s.go(Pane::General);
+    let options = panes::general::language_options();
+    s.general.language_picker.open_from_keyboard(&options, Some("en"));
+    s.general.language_picker.select_next(&options);
+}
+
 fn poll(s: &mut Studio, now: f64, tx: &mut Tx) -> bool {
     s.tick(now, tx)
 }
@@ -71,6 +79,15 @@ fn spec() -> AppSpec<Studio> {
             }),
             ("confirm", |s| s.open_modal(ModalKind::Confirm)),
             ("form", |s| s.open_modal(ModalKind::Form)),
+            ("form-picker", |s| {
+                s.open_modal(ModalKind::Form);
+                s.form.visibility_picker.open_from_keyboard(&panes::modals::visibility_options(), Some("team"));
+            }),
+            ("picker", open_language_picker),
+            ("picker-light", |s| {
+                s.dark = Some(false);
+                open_language_picker(s);
+            }),
             ("reference", |s| s.open_modal(ModalKind::Reference)),
             ("toasts", |s| s.seed_sample_toasts()),
             ("disclosure-open", |s| {

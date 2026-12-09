@@ -1,0 +1,73 @@
+//! The three density profiles' rails, row heights and radii, each drawn from the app that proved
+//! it. [`super`] checks every one at compile time.
+
+use super::{HEADER_H, Metrics, PANEL_INSET, Radii};
+
+pub const UTILITY: Metrics = Metrics {
+    gutter: 32.0,
+    section_gap: 24.0,
+    label_gap: 8.0,
+    row_px: 16.0,
+    row_py: 8.0,
+    row_gap: 24.0,
+    row_h: 48.0,
+    row_h_described: 60.0,
+    row_h_compact: 28.0,
+    header_h: HEADER_H,
+    icon: 16.0,
+    icon_lead: 28.0,
+    dot: 8.0,
+    sidebar_w: 220.0,
+    sidebar_px: 8.0,
+    segment_px: 8.0,
+    nav_gap: 4.0,
+    content_max: 720.0,
+    panel_inset: PANEL_INSET,
+    radii: Radii { xs: 2.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 10.0 },
+};
+
+pub const VAULT: Metrics = Metrics {
+    gutter: 28.0,
+    section_gap: 20.0,
+    label_gap: 6.0,
+    row_px: 14.0,
+    row_py: 6.0,
+    row_gap: 20.0,
+    row_h: 40.0,
+    row_h_described: 52.0,
+    row_h_compact: 26.0,
+    header_h: HEADER_H,
+    icon: 16.0,
+    icon_lead: 26.0,
+    dot: 7.0,
+    sidebar_w: 208.0,
+    sidebar_px: 6.0,
+    segment_px: 8.0,
+    nav_gap: 2.0,
+    content_max: 640.0,
+    panel_inset: PANEL_INSET,
+    radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 14.0 },
+};
+
+pub const WORKSPACE: Metrics = Metrics {
+    gutter: 40.0,
+    section_gap: 32.0,
+    label_gap: 10.0,
+    row_px: 20.0,
+    row_py: 10.0,
+    row_gap: 28.0,
+    row_h: 52.0,
+    row_h_described: 66.0,
+    row_h_compact: 30.0,
+    header_h: HEADER_H,
+    icon: 16.0,
+    icon_lead: 30.0,
+    dot: 8.0,
+    sidebar_w: 236.0,
+    sidebar_px: 10.0,
+    segment_px: 12.0,
+    nav_gap: 4.0,
+    content_max: 780.0,
+    panel_inset: PANEL_INSET,
+    radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 12.0 },
+};

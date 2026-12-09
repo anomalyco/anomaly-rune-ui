@@ -335,3 +335,45 @@ fn callouts_are_anomalys_own() {
     rt.frame(0.2);
     assert!(rt.find("permissions-note").is_some());
 }
+
+#[test]
+fn the_language_picker_opens_navigates_by_keyboard_and_chooses() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::General));
+    rt.frame(0.5);
+    assert!(rt.find("language-trigger").is_some());
+    assert!(rt.find("language-listbox").is_none());
+
+    rt.update(|s, _| {
+        let options = panes::general::language_options();
+        s.general.language_picker.open_from_keyboard(&options, Some("en"));
+    });
+    rt.frame(1.0);
+    assert!(rt.find("language-listbox").is_some(), "the listbox mounts while open");
+    rt.key(plain(Key::Down));
+    rt.frame(1.1);
+    assert_eq!(rt.state.general.language_picker.highlighted(), 1);
+    rt.key(plain(Key::Enter));
+    rt.frame(2.0);
+    assert_eq!(rt.state.general.language, 1, "Enter chooses Deutsch");
+    assert!(!rt.state.general.language_picker.is_open());
+    assert!(rt.find("language-listbox").is_none(), "it closes after choosing");
+}
+
+#[test]
+fn the_form_modal_picker_closes_on_escape_without_closing_the_modal() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.open_modal(ModalKind::Form);
+        s.form.visibility_picker.open_from_keyboard(&panes::modals::visibility_options(), Some("team"));
+    });
+    rt.frame(1.0);
+    assert!(rt.find("visibility-listbox").is_some());
+    rt.key(plain(Key::End));
+    rt.frame(1.1);
+    assert_eq!(rt.state.form.visibility_picker.highlighted(), 2, "End skips the disabled last option");
+    rt.key(plain(Key::Escape));
+    rt.frame(2.0);
+    assert!(!rt.state.form.visibility_picker.is_open());
+    assert_eq!(rt.state.modal, Some(ModalKind::Form), "Escape closed only the picker");
+}

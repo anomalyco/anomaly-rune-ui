@@ -2,7 +2,7 @@
 //! Sonner toasts with real Undo snapshots, copy button states, and each pane's settings.
 
 use anomaly_rune_ui::{
-    Channel, CopyButtonState, DensityProfile, PaletteState, PermissionStatus, ScrimBounds,
+    Channel, CopyButtonState, DensityProfile, PaletteState, PermissionStatus, PickerState, ScrimBounds,
     SettingEntry, SettingsSearchState, ShortcutRecorderState, SidebarState, Toast, ToastHost,
     UpdateStatus,
 };
@@ -110,7 +110,7 @@ pub struct General {
     pub conflict_policy: usize,
     pub channel: Channel,
     pub language: usize,
-    pub language_open: bool,
+    pub language_picker: PickerState,
     pub crash_reports: bool,
 }
 
@@ -126,13 +126,15 @@ impl Default for General {
             conflict_policy: 0,
             channel: Channel::Beta,
             language: 0,
-            language_open: false,
+            language_picker: PickerState::new(),
             crash_reports: true,
         }
     }
 }
 
 pub const LANGUAGES: [&str; 5] = ["English", "Deutsch", "Español", "Français", "日本語"];
+/// Each language's stable id, in [`LANGUAGES`] order.
+pub const LANGUAGE_IDS: [&str; 5] = ["en", "de", "es", "fr", "ja"];
 pub const SYNC_INTERVALS: [&str; 3] = ["Realtime", "5 min", "Manual"];
 pub const CONFLICT_POLICIES: [&str; 2] = ["Keep newest", "Ask me"];
 
@@ -191,6 +193,8 @@ impl Default for Shortcuts {
 pub struct Form {
     pub name: TextEdit,
     pub note: TextEdit,
+    pub visibility: String,
+    pub visibility_picker: PickerState,
     pub notify: bool,
 }
 
@@ -345,6 +349,8 @@ impl Default for Studio {
             form: Form {
                 name: TextEdit::new("Atlas"),
                 note: TextEdit::new("Research notes and drafts"),
+                visibility: "team".to_owned(),
+                visibility_picker: PickerState::new(),
                 notify: true,
             },
             about: About::default(),
@@ -358,7 +364,7 @@ impl Default for Studio {
 impl Studio {
     pub fn go(&mut self, pane: Pane) {
         self.pane = pane;
-        self.general.language_open = false;
+        self.general.language_picker.close();
     }
 
     /// Switches density; the sidebar takes the new profile's width.

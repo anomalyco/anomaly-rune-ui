@@ -1,8 +1,9 @@
 //! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours,
 //! buttons, callouts, and interactive Sonner toast + copy micro-interaction triggers.
 
+use anomaly_rune_ui::surface::{self, SurfaceLevel};
 use anomaly_rune_ui::{Callout, CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
-use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
+use rune::{Color, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
 
 use crate::state::Studio;
@@ -40,36 +41,16 @@ fn tile(p: Paint, key: &str, step: u8, name: &str, token: &str, surface: El) -> 
         )
 }
 
-/// `shadows` from the kit's elevation, then a half-point rim inside the edge in `rim`.
-fn raise(p: Paint, surface: El, shadows: &[Shadow], rim: Color) -> El {
-    let mut surface = surface;
-    for shadow in p.k.shadow_layers(shadows) {
-        surface = surface.box_shadow(shadow);
-    }
-    surface.box_shadow(Shadow { spread: 0.5, color: rim, inset: true, ..Shadow::default() })
-}
-
-/// Four steps up from the window. Each step lifts its surface's tone (in dark), its shadow and
-/// its rim together, so the steps read apart in both appearances; the window itself is drawn
-/// as a dashed outline of the fill it is.
+/// Four steps up from the window, all lit from one overhead light: each step brightens its
+/// top-lit rim, lifts its tone (in dark) and lengthens its shadow together, so the steps read
+/// apart in both appearances; the window itself is drawn as a dashed outline of the fill it is.
 fn surfaces(p: Paint) -> El {
-    let k = p.k;
-    let c = &k.c;
-    let e = &k.elevation;
-    // In dark a higher surface is lighter; in light every surface is paper and only its
-    // shadow and rim say how high it sits.
-    let (floating_fill, overlay_fill) = if k.dark { (c.layer_01, c.layer_02) } else { (c.bg_base, c.bg_base) };
-    let rim = |dark: f32, light: f32| if k.dark { k.light(dark) } else { k.dark_a(light) };
+    let c = &p.k.c;
+    let r = p.m.radii.lg;
     let window = col().fill(c.bg_deep).border(p.hair.max(0.5), c.border_strong).border_dash(4.0, 3.0);
-    let card = raise(p, col().fill(c.bg_base), &e.raised, rim(0.06, 0.05));
-    let floating = raise(p, col().fill(floating_fill), &e.floating, rim(0.09, 0.07));
-    let overlay = raise(p, col().fill(overlay_fill), &e.overlay, rim(0.13, 0.08))
-        .box_shadow(Shadow { y: 16.0, blur: 40.0, color: k.dark_a(if k.dark { 0.45 } else { 0.10 }), ..Shadow::default() });
-    let overlay = if k.dark {
-        overlay.box_shadow(Shadow { y: 0.5, color: k.light(0.07), inset: true, ..Shadow::default() })
-    } else {
-        overlay
-    };
+    let card = surface::apply(col(), p, SurfaceLevel::Card, r);
+    let floating = surface::apply(col(), p, SurfaceLevel::Floating, r);
+    let overlay = surface::apply(col(), p, SurfaceLevel::Overlay, r);
     let tiles = row()
         .key("tiles")
         .w_full()

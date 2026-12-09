@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rune::{Anim, Current, El, Icon, ScrollSpec, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
 
 use super::sidebar::{self, Access, EDGE, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 
 /// How far a pane body's content dissolves under the header (top) and at the panel's foot.
@@ -370,22 +371,11 @@ impl SettingsShell {
     }
 }
 
-/// The raised content panel: OpenCode's panel edge, a 0.5-point ring over two soft drops.
+/// The raised content panel: lit from above like every surface (a half-point rim brighter
+/// along its top edge, a catch-light in dark) over OpenCode's two soft drops.
 fn panel(p: Paint) -> El {
-    let shadow = p.panel_shadow();
-    col()
-        .key("panel")
-        .grow(1.0)
-        .shrink()
-        .min_w(0.0)
-        .min_h(0.0)
-        .radius(PANEL_RADIUS)
-        .continuous_corners()
-        .fill(p.k.c.bg_base)
-        .border(0.5, p.panel_ring())
-        .shadow(2.0, 4.0, shadow)
-        .shadow(1.0, 2.0, shadow)
-        .clip_soft(0.0)
+    let panel = col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0);
+    surface::apply(panel, p, SurfaceLevel::Panel, PANEL_RADIUS).clip_soft(0.0)
 }
 
 /// The panel's title bar, which also moves the window. The title sits on the cards' text rail;

@@ -3,7 +3,8 @@
 //! Anomaly's own shared UI layer on [Rune](https://github.com/anomalyco/rune): one theme and a
 //! cohesive set of components lifted from Hex, Spaceman, Deadbolt, and OpenCode so every Anomaly
 //! app draws borders, radii, spacing, keycaps, settings rows, disclosures, callouts, toasts,
-//! modals, the sidebar and the ⌘K palette the same way.
+//! modals, pickers, the sidebar and the ⌘K palette the same way, lit from one overhead light
+//! ([`surface`]) and moving on one motion grammar ([`motion`]).
 //!
 //! Plain Rust on `rune`, `rune-headless` and `rune-kit`: no token files, no exporters. Git-pinned
 //! only and never published; it breaks freely while it settles.
@@ -27,11 +28,14 @@ pub mod copy;
 pub mod keycaps;
 pub mod layout;
 pub mod modal;
+pub mod motion;
 pub mod palette;
 pub mod permissions;
+pub mod picker;
 pub mod settings;
 pub mod settings_search;
 pub mod shortcut_recorder;
+pub mod surface;
 pub mod theme;
 pub mod toast;
 
@@ -68,6 +72,10 @@ pub use palette::palette_trigger;
 pub use permissions::PermissionChecklist;
 pub use permissions::PermissionRow;
 pub use permissions::PermissionStatus;
+pub use picker::Picker;
+pub use picker::PickerOption;
+pub use picker::PickerState;
+pub use picker::PickerStyle;
 pub use settings::DISCLOSURE_FEATHER;
 pub use settings::DISCLOSURE_SPRING;
 pub use settings::SIDEBAR_MAX;
@@ -95,6 +103,7 @@ pub use shortcut_recorder::Reserved;
 pub use shortcut_recorder::ShortcutRecorder;
 pub use shortcut_recorder::ShortcutRecorderState;
 pub use shortcut_recorder::problem;
+pub use surface::SurfaceLevel;
 pub use theme::DensityProfile;
 pub use theme::HEADER_H;
 pub use theme::KEYS;
