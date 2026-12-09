@@ -468,6 +468,7 @@ impl Studio {
         if let Some(status) = self.permissions.get_mut(index) {
             *status = match *status {
                 PermissionStatus::Required if relaunches => PermissionStatus::NeedsRestart,
+                PermissionStatus::Optional | PermissionStatus::Waiting => PermissionStatus::Granted,
                 PermissionStatus::Required | PermissionStatus::NeedsRestart => PermissionStatus::Granted,
                 PermissionStatus::Granted => PermissionStatus::Required,
             };
