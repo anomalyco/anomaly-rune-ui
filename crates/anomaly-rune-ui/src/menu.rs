@@ -143,7 +143,7 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
             .focusable(true)
             // A click opens the menu without a ring flashing on the button; Tab still lands.
             .keyboard_focus_only()
-            .on_press_tx(move |s: &mut S, _: &mut Tx| access(s).toggle(&entries))
+            .on_press(move |s: &mut S, _: &mut Tx| access(s).toggle(&entries))
             .on_key(move |s: &mut S, ev: &KeyEvent, _: &mut Tx| {
                 let state = key_access(s);
                 if state.is_open() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
@@ -304,7 +304,7 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 press_access(s).close();
                 if let Some(f) = &choose {
                     f(s, &id, tx);

@@ -248,7 +248,7 @@ impl<'a, S: 'static> Picker<'a, S> {
             .focusable(true)
             // A click opens the list without a ring flashing on the trigger; Tab still lands.
             .keyboard_focus_only()
-            .on_press_tx(move |s: &mut S, _: &mut Tx| access(s).toggle(&toggle_options, toggle_current.as_deref()))
+            .on_press(move |s: &mut S, _: &mut Tx| access(s).toggle(&toggle_options, toggle_current.as_deref()))
             .on_key(move |s: &mut S, ev: &KeyEvent, _: &mut Tx| {
                 let state = key_access(s);
                 if state.is_open() || ev.mods.cmd || ev.mods.ctrl || ev.mods.alt {
@@ -404,7 +404,7 @@ impl<'a, S: 'static> Picker<'a, S> {
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 access(s).close();
                 if let Some(f) = &choose {
                     f(s, &id, tx);

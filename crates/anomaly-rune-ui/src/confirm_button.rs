@@ -206,7 +206,7 @@ impl<S: 'static> ConfirmButton<S> {
         let access = Rc::clone(&self.access);
         let on_confirm = self.on_confirm;
         let hint = format!("{confirm} Press again to confirm.");
-        button = button.on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        button = button.on_press(move |s: &mut S, tx: &mut Tx| {
             if access(s).press(tx.clock(), tx) {
                 if let Some(ref confirmed) = on_confirm {
                     confirmed(s, tx);

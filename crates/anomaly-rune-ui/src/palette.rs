@@ -274,7 +274,7 @@ impl<S: 'static> CommandPalette<S> {
                 .continuous_corners()
                 .fill(surface::tint(p, 0.07, 0.05))
                 .box_shadow(inner_rim(p, 0.06, 0.06))
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                .on_press(move |s: &mut S, tx: &mut Tx| {
                     pop(s).pop_step();
                     tx.local_only();
                     tx.instant();
@@ -344,7 +344,7 @@ impl<S: 'static> CommandPalette<S> {
                     tx.live_only();
                 }
             })
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 if !submenu {
                     press(s).ran(&id);
                 }

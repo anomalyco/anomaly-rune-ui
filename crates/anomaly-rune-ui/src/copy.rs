@@ -212,7 +212,7 @@ impl<S: 'static> CopyButton<S> {
             .focusable(true)
             .keyboard_focus_only()
             .focus_ring(2.0, 0.0, c.border_focus)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 tx.copy(payload.clone());
                 access(s).trigger_tx(duration, tx);
                 tx.announce(announce.clone(), LiveRegion::Polite);

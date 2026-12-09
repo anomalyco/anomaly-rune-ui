@@ -426,7 +426,7 @@ fn build_card<S: 'static>(
             .focusable(true)
             .keyboard_focus_only()
             .focus_ring(2.0, 1.0, k.c.border_focus)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+            .on_press(move |s: &mut S, tx: &mut Tx| {
                 if let Some(ref cb) = handler {
                     cb(s, id, &action_id, tx);
                 }
@@ -453,7 +453,7 @@ fn build_card<S: 'static>(
             .focusable(true)
             .keyboard_focus_only()
             .focus_ring(2.0, 0.0, k.c.border_focus)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
+            .on_press(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
             .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden());
         motion::tactile_press(close, p)
     });
