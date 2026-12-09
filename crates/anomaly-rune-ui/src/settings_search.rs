@@ -6,9 +6,10 @@
 use std::rc::Rc;
 
 use rune::{
-    Align, Color, El, Key, KeyEvent, Side, SpringPair, TextEdit, Transition, Tx, TxHandler, col, rich, row, text,
+    Align, Color, El, Key, KeyEvent, Shadow, Side, SpringPair, TextEdit, TextStyle, Transition, Tx, TxHandler, col,
+    rich, row, text,
 };
-use rune_kit::{Keybind, TextInput};
+use rune_kit::{Kit, TextInput};
 
 use crate::palette::{highlight, rank};
 use crate::theme::Paint;
@@ -184,7 +185,47 @@ pub struct SettingsSearch<S> {
     on_jump: JumpFn<S>,
     placeholder: String,
     quick_jump: Option<(Vec<String>, TxHandler)>,
-    width: Option<f32>,
+    width: Width,
+}
+
+/// How wide the field is: its parent's width, a fixed width, or a share of a row between bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Width {
+    Fill,
+    Fixed(f32),
+    Fluid { min: f32, max: f32 },
+}
+
+/// The quick-jump keycaps' height, and their legend's size: the palette's miniature caps, a
+/// step smaller so they sit inside a field.
+const CAP_H: f32 = 18.0;
+const CAP_FONT: f32 = 10.5;
+const CAP_RADIUS: f32 = 4.0;
+
+/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
+fn tint(k: &Kit, dark: f32, light: f32) -> Color {
+    if k.dark { k.light(dark) } else { k.dark_a(light) }
+}
+
+/// Miniature keycaps for a shortcut hint: one square-or-wider cap per key on a quiet
+/// translucent fill with a half-point inner rim.
+fn mini_caps(p: Paint, keys: &[String]) -> El {
+    let k = p.k;
+    let font = TextStyle { size: CAP_FONT, line_height: 12.0, ..p.tag() };
+    row().key("keys").gap(2.0).center_y().a11y_hidden().children(keys.iter().enumerate().map(|(at, legend)| {
+        let shown = if legend.chars().count() == 1 { legend.to_uppercase() } else { legend.clone() };
+        row()
+            .key(format!("cap-{at}"))
+            .min_w(CAP_H)
+            .h(CAP_H)
+            .px(4.0)
+            .center()
+            .radius(CAP_RADIUS)
+            .continuous_corners()
+            .fill(tint(k, 0.07, 0.045))
+            .box_shadow(Shadow { spread: 0.5, color: tint(k, 0.05, 0.06), inset: true, ..Shadow::default() })
+            .child(text(shown).font(font).color(k.c.text_muted))
+    }))
 }
 
 impl<S: 'static> SettingsSearch<S> {
@@ -203,7 +244,7 @@ impl<S: 'static> SettingsSearch<S> {
             on_jump: Rc::new(on_jump),
             placeholder: "Filter settings…".to_owned(),
             quick_jump: None,
-            width: None,
+            width: Width::Fill,
         }
     }
 
@@ -212,9 +253,16 @@ impl<S: 'static> SettingsSearch<S> {
         self
     }
 
-    /// Fixes the field's width (useful in compact top-bar mode).
+    /// Fixes the field's width.
     pub fn width(mut self, width: f32) -> Self {
-        self.width = Some(width);
+        self.width = Width::Fixed(width);
+        self
+    }
+
+    /// As wide as `max` while its row has room, giving way down to `min` when it doesn't (a
+    /// compact top bar, where the field shares the row with other controls).
+    pub fn fluid(mut self, min: f32, max: f32) -> Self {
+        self.width = Width::Fluid { min, max: max.max(min) };
         self
     }
 
@@ -306,7 +354,10 @@ impl<S: 'static> SettingsSearch<S> {
             .label("Filter settings")
             .expanded(active)
             .grow(1.0)
-            .min_w(0.0);
+            .min_w(0.0)
+            // The glyph's centre on the nav icons' axis below it, one point in from the field's
+            // own inset.
+            .ml(-1.0);
         if active {
             input = input.controls(format!("{}-results", self.key));
             if let Some(desc) = active_key {
@@ -314,29 +365,36 @@ impl<S: 'static> SettingsSearch<S> {
             }
         }
 
+        // The quick-jump button: the keys themselves, as quiet miniature caps, with a hover wash
+        // two points out from them that rounds concentric with the caps.
         let quick = self.quick_jump.map(|(keys, open)| {
-            k.interactive(
+            k.interactive_with(
                 row()
                     .key("quick-jump")
                     .role("button")
-                    .label("Quick Jump")
-                    .h(p.m.row_h_compact - 6.0)
-                    .px(3.0)
+                    .label("Open Quick Jump")
+                    .description(keys.join(" "))
+                    .h(CAP_H + 4.0)
+                    .px(2.0)
                     .center()
-                    .radius(p.m.radii.sm)
+                    .radius(CAP_RADIUS + 2.0)
                     .continuous_corners()
                     .focusable(true)
                     .focus_ring(2.0, 0.0, c.border_focus)
                     .on_press_handler(open)
-                    .child(Keybind::new(&keys).build(k).key("keys").a11y_hidden()),
+                    .child(mini_caps(p, &keys)),
+                tint(k, 0.06, 0.04),
+                tint(k, 0.1, 0.07),
             )
         });
+        // The field's height leaves the caps' wash the same clearance top, bottom and end.
+        let bar_h = p.m.row_h_compact + 2.0;
+        let end = (bar_h - CAP_H - 4.0) / 2.0;
 
         let mut bar = row()
             .key(self.key.clone())
-            .h(p.m.row_h_compact + 2.0)
-            .pl(2.0)
-            .pr(4.0)
+            .h(bar_h)
+            .pr(end)
             .gap(4.0)
             .center_y()
             .radius(p.m.radii.md)
@@ -345,11 +403,12 @@ impl<S: 'static> SettingsSearch<S> {
             .border(p.hair.max(0.5), if active { c.border_focus } else { c.border_weak })
             .child(input)
             .children(quick);
-        if let Some(w) = self.width {
-            bar = bar.w(w);
-        } else {
-            bar = bar.w_full();
-        }
+        bar = match self.width {
+            Width::Fill => bar.w_full(),
+            Width::Fixed(w) => bar.w(w),
+            // Starts at `max` and gives way to its neighbours down to `min`.
+            Width::Fluid { min, max } => bar.w(max).shrink().min_w(min),
+        };
         for shadow in k.shadow_layers(&k.elevation.button_neutral) {
             bar = bar.box_shadow(shadow);
         }
