@@ -78,9 +78,16 @@ impl SurfaceLevel {
         }
     }
 
-    /// The rim's `(top, bottom)` colours: a touch brighter where the light lands. A card's rim
-    /// is a whisper, nearly flat: its lifted fill already sets it off the page.
+    /// The rim's `(top, bottom)` colours: a touch brighter where the light lands, painted over
+    /// the level's own fill. A card's rim is a whisper, nearly flat: its lifted fill already
+    /// sets it off the page.
     pub fn rim(self, p: Paint) -> (Color, Color) {
+        self.rim_over(p, over_page(p, self.fill(p)))
+    }
+
+    /// [`Self::rim`] over a caller's opaque `ground` (a custom fill, a control's wash): the same
+    /// light, resolved for the window's blend mode instead of over the level's own fill.
+    pub fn rim_over(self, p: Paint, ground: Color) -> (Color, Color) {
         let (top, bottom) = if p.dark() {
             match self {
                 Self::Panel => (0.11, 0.08),
@@ -96,11 +103,8 @@ impl SurfaceLevel {
                 Self::Overlay => (0.08, 0.13),
             }
         };
-        if p.dark() {
-            (Color::WHITE.alpha(top), Color::WHITE.alpha(bottom))
-        } else {
-            (Color::BLACK.alpha(top), Color::BLACK.alpha(bottom))
-        }
+        let ink = if p.dark() { Color::WHITE } else { Color::BLACK };
+        (blended(ink.alpha(top), ground), blended(ink.alpha(bottom), ground))
     }
 
     /// The level's drop shadows as `(y, blur, black alpha)`, farthest first: an ambient fall, a
@@ -139,6 +143,26 @@ pub fn scroll_rule_opacity(scroll_y: f32) -> f32 {
     if scroll_y.is_finite() { ((scroll_y - from) / (to - from)).clamp(0.0, 1.0) } else { 0.0 }
 }
 
+/// The page a surface sits on: the content panel's ground, which a glass fill thins over and a
+/// drop shadow lands on.
+fn page(p: Paint) -> Color {
+    p.k.c.bg_base
+}
+
+/// `fill` as it shows over the page: unchanged when opaque, its translucency composited the way
+/// the window paints it (sRGB-space, as every authored alpha here is).
+fn over_page(p: Paint, fill: Color) -> Color {
+    if fill.a >= 1.0 { fill } else { crate::color::mix_srgb(page(p), fill.alpha(1.0), fill.a) }
+}
+
+/// `c`, authored for sRGB blending as CSS colours are, as it paints over the opaque `ground` in
+/// the window's blend mode: unchanged in an sRGB-blending window, its alpha re-solved in one that
+/// blends in linear light. A rim or a shadow left as a raw alpha would read a step too bright or
+/// too dark in that window, a seam along every edge.
+fn blended(c: Color, ground: Color) -> Color {
+    rune::theme::for_blend(c, ground)
+}
+
 /// Lights `el` as a `level` surface with its own fill and `radius`, drawn continuous.
 pub fn apply(el: El, p: Paint, level: SurfaceLevel, radius: f32) -> El {
     apply_fill(el, p, level, radius, level.fill(p))
@@ -146,24 +170,29 @@ pub fn apply(el: El, p: Paint, level: SurfaceLevel, radius: f32) -> El {
 
 /// [`apply`] over a custom `fill` (a tinted wash, a translucent material).
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
-    let (top, bottom) = level.rim(p);
+    let (top, bottom) = level.rim_over(p, over_page(p, fill));
     let mut el = el.fill(fill).radius(radius).continuous_corners().border_gradient(RIM, top, bottom);
     if let Some(sigma) = level.backdrop_blur() {
         el = el.backdrop_blur(sigma);
     }
     for &(y, blur, alpha) in level.drops(p) {
-        el = el.box_shadow(Shadow { y, blur, color: Color::BLACK.alpha(alpha), ..Shadow::default() });
+        let color = blended(Color::BLACK.alpha(alpha), page(p));
+        el = el.box_shadow(Shadow { y, blur, color, ..Shadow::default() });
     }
     el
 }
 
-/// A small control's top-lit rim (a field, a picker trigger): the card's light, a step quieter.
+/// A small control's top-lit rim (a field, a picker trigger): the card's light, a step quieter,
+/// painted over the page the control sits on (its own wash is a few percent of it).
 pub fn control_rim(p: Paint) -> (Color, Color) {
-    if p.dark() {
-        (Color::WHITE.alpha(0.12), Color::WHITE.alpha(0.06))
-    } else {
-        (Color::BLACK.alpha(0.09), Color::BLACK.alpha(0.17))
-    }
+    control_rim_over(p, page(p))
+}
+
+/// [`control_rim`] over a caller's opaque `ground`.
+pub fn control_rim_over(p: Paint, ground: Color) -> (Color, Color) {
+    let (top, bottom) = if p.dark() { (0.12, 0.06) } else { (0.09, 0.17) };
+    let ink = if p.dark() { Color::WHITE } else { Color::BLACK };
+    (blended(ink.alpha(top), ground), blended(ink.alpha(bottom), ground))
 }
 
 /// A small control's ground: a faint wash in dark and paper in light at rest; a step lit while
@@ -172,8 +201,8 @@ pub fn control_rim(p: Paint) -> (Color, Color) {
 pub fn control_fill(p: Paint, active: bool) -> Color {
     let c = &p.k.c;
     match (p.dark(), active) {
-        (true, false) => Color::WHITE.alpha(0.04),
-        (true, true) => Color::WHITE.alpha(0.07),
+        (true, false) => blended(Color::WHITE.alpha(0.04), page(p)),
+        (true, true) => blended(Color::WHITE.alpha(0.07), page(p)),
         (false, false) => c.bg_base,
         (false, true) => rune_kit::over(c.hover, c.bg_base),
     }
@@ -181,17 +210,18 @@ pub fn control_fill(p: Paint, active: bool) -> Color {
 
 /// A small control's one-point contact shadow: where it meets the page, not a lift off it.
 pub fn control_contact(p: Paint) -> Color {
-    Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 })
+    blended(Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 }), page(p))
 }
 
 /// A field-shaped control (a picker's field, a search field) on `radius`, drawn continuous:
 /// [`control_fill`] lit a step while `active`, a top-lit [`control_rim`] and a contact line.
 /// Every field in a window is cut from this one mold, so none reads heavier than its neighbour.
 pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
-    let (top, bottom) = control_rim(p);
+    let fill = control_fill(p, active);
+    let (top, bottom) = control_rim_over(p, page(p));
     el.radius(radius)
         .continuous_corners()
-        .fill(control_fill(p, active))
+        .fill(fill)
         .border_gradient(RIM, top, bottom)
         .shadow(1.0, 2.0, control_contact(p))
 }

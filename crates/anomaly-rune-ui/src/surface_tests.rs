@@ -310,3 +310,87 @@ fn control_field_and_mini_caps_build_in_both_appearances() {
         assert!(tint(p, 0.07, 0.045).a > 0.0);
     }
 }
+
+/// What the window paints for a rim `c` authored for sRGB blending, over `ground`: the sRGB
+/// pixel a browser would show, which a linear-light window must reproduce.
+fn srgb_pixel(c: Color, ground: Color) -> Color {
+    crate::color::mix_srgb(ground, c.alpha(1.0), c.a)
+}
+
+/// Linear-light source-over: what a window that blends in linear light paints for `c` on `bg`.
+fn linear_over(c: Color, bg: Color) -> Color {
+    let m = |f: f32, b: f32| c.a * f + (1.0 - c.a) * b;
+    Color { r: m(c.r, bg.r), g: m(c.g, bg.g), b: m(c.b, bg.b), a: 1.0 }
+}
+
+/// A paint for a window that blends in sRGB (`true`) or in linear light (`false`), its kit
+/// resolved for that mode. Call the surface functions under the same `with_blend`, as a view
+/// does.
+fn paint_blending(srgb: bool, dark: bool) -> Paint {
+    rune::theme::with_blend(srgb, || Paint::new(dark, DensityProfile::Utility, 2.0))
+}
+
+fn linear<R>(f: impl FnOnce() -> R) -> R {
+    rune::theme::with_blend(false, f)
+}
+
+#[test]
+fn rims_paint_the_same_edge_whichever_way_the_window_blends() {
+    assert!(rune::theme::with_blend(true, rune::theme::blends_srgb), "a window blends in sRGB by default");
+    assert!(!linear(rune::theme::blends_srgb));
+    for dark in [false, true] {
+        let srgb = paint_blending(true, dark);
+        let linear_p = paint_blending(false, dark);
+        for level in SurfaceLevel::ALL {
+            let (a_top, a_bottom) = level.rim(srgb);
+            let (l_top, l_bottom) = linear(|| level.rim(linear_p));
+            assert!((a_top, a_bottom) != (l_top, l_bottom), "{level:?} dark={dark}: a linear window re-solves the rim");
+            let ground = ground(level, srgb);
+            for (authored, resolved) in [(a_top, l_top), (a_bottom, l_bottom)] {
+                let want = srgb_pixel(authored, ground);
+                let got = linear_over(resolved, ground);
+                let off = crate::color::delta_e(got, want);
+                assert!(off < 0.01, "{level:?} dark={dark}: the linear rim lands {off:.4} off the sRGB pixel");
+            }
+        }
+    }
+}
+
+#[test]
+fn in_an_srgb_window_the_rims_are_the_alphas_they_were_authored_as() {
+    let [dark, light] = paints();
+    let (top, bottom) = SurfaceLevel::Overlay.rim(dark);
+    assert_eq!((top, bottom), (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.10)), "sRGB blending is the identity");
+    let (top, bottom) = SurfaceLevel::Card.rim(light);
+    assert_eq!((top, bottom), (Color::BLACK.alpha(0.08), Color::BLACK.alpha(0.08)));
+}
+
+#[test]
+fn controls_and_their_shadows_are_blend_correct_too() {
+    for dark in [false, true] {
+        let srgb = paint_blending(true, dark);
+        let linear_p = paint_blending(false, dark);
+        let page = srgb.k.c.bg_base;
+        for active in [false, true] {
+            let authored = control_fill(srgb, active);
+            let resolved = linear(|| control_fill(linear_p, active));
+            if authored.a < 1.0 {
+                assert_ne!(authored, resolved, "dark={dark} active={active}: a wash re-solves");
+                let off = crate::color::delta_e(linear_over(resolved, page), srgb_pixel(authored, page));
+                assert!(off < 0.01, "dark={dark} active={active}: a control's wash keeps its pixel, {off:.4} off");
+            }
+        }
+        let ground = page;
+        let (a_top, a_bottom) = control_rim(srgb);
+        let (l_top, l_bottom) = linear(|| control_rim(linear_p));
+        assert_ne!((a_top, a_bottom), (l_top, l_bottom));
+        for (authored, resolved) in [(a_top, l_top), (a_bottom, l_bottom)] {
+            let off = crate::color::delta_e(linear_over(resolved, ground), srgb_pixel(authored, ground));
+            assert!(off < 0.01, "a control's rim keeps its pixel: {off:.4}");
+        }
+        let authored = control_contact(srgb);
+        let resolved = linear(|| control_contact(linear_p));
+        let off = crate::color::delta_e(linear_over(resolved, page), srgb_pixel(authored, page));
+        assert!(off < 0.01, "the contact line keeps its pixel: {off:.4}");
+    }
+}
