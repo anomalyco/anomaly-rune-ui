@@ -5,6 +5,55 @@ use rune::Icon;
 
 /// Typed characters within this many seconds of each other build one type-ahead query.
 pub const TYPEAHEAD_RESET: f64 = 0.8;
+/// How far a resting pointer must travel, in window points, before it takes the highlight back
+/// from the keyboard: more than a hand's tremor, less than any deliberate move.
+pub(crate) const POINTER_SLOP: f32 = 1.5;
+
+/// Whether the pointer over a list's rows may move its highlight. Rows the keyboard or a scroll
+/// slides under a resting pointer report it at the same window point, so only a pointer that
+/// really travels takes the highlight.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum PointerGate {
+    /// Not seen over the rows since the list opened.
+    #[default]
+    Unseen,
+    /// Resting at this window point since the keyboard or a scroll last moved the rows: it must
+    /// travel [`POINTER_SLOP`] to steer again.
+    Parked([f32; 2]),
+    /// Steering the highlight; last seen at this window point.
+    Tracking([f32; 2]),
+}
+
+// Points are kept only when finite, so equality is total.
+impl Eq for PointerGate {}
+
+impl PointerGate {
+    /// The keyboard or a scroll moved the rows: a pointer resting over them keeps still.
+    pub(crate) fn park(&mut self) {
+        if let Self::Tracking(at) = *self {
+            *self = Self::Parked(at);
+        }
+    }
+
+    /// The pointer is over the rows at window point `at`. Returns whether it really moved: a
+    /// parked pointer must travel [`POINTER_SLOP`], a tracking one must not be where it was.
+    pub(crate) fn moved(&mut self, at: [f32; 2]) -> bool {
+        if !(at[0].is_finite() && at[1].is_finite()) {
+            return false;
+        }
+        let moved = match *self {
+            Self::Unseen => false,
+            Self::Parked(from) => (at[0] - from[0]).hypot(at[1] - from[1]) >= POINTER_SLOP,
+            Self::Tracking(from) => from != at,
+        };
+        *self = match (*self, moved) {
+            (Self::Unseen, _) => Self::Parked(at),
+            (_, true) => Self::Tracking(at),
+            (unchanged, false) => unchanged,
+        };
+        moved
+    }
+}
 
 /// One choice in a [`Picker`].
 #[derive(Clone)]
@@ -41,7 +90,9 @@ impl PickerOption {
 /// Whether a picker's listbox is open, which option it highlights, and its type-ahead query.
 ///
 /// The highlight only paints once the keyboard moves it: a list opened by the pointer shows the
-/// pointer's hover and the current option's check, never a second, stale highlight.
+/// pointer's hover and the current option's check, never a second, stale highlight. Once the
+/// keyboard steers, a pointer resting over the rows (or rows scrolled under it) leaves the
+/// highlight alone until it really moves.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickerState {
     open: bool,
@@ -49,6 +100,7 @@ pub struct PickerState {
     typeahead: String,
     last_key_at: f64,
     keyboard: bool,
+    pointer: PointerGate,
 }
 
 impl PickerState {
@@ -76,6 +128,7 @@ impl PickerState {
         self.highlighted = chosen.or_else(|| first_enabled(options)).unwrap_or(0);
         self.open = true;
         self.keyboard = false;
+        self.pointer = PointerGate::Unseen;
         self.typeahead.clear();
     }
 
@@ -88,7 +141,30 @@ impl PickerState {
     pub fn close(&mut self) {
         self.open = false;
         self.keyboard = false;
+        self.pointer = PointerGate::Unseen;
         self.typeahead.clear();
+    }
+
+    /// The pointer is over option `index` at window point `at`. While the pointer steers, the
+    /// highlight follows it quietly, so the next ↓ or Enter continues from the row under it.
+    /// While the keyboard steers, it takes the highlight back only once it has really moved
+    /// ([`POINTER_SLOP`]). Returns whether what paints changed (the keyboard's highlight gave way
+    /// to the pointer's hover).
+    pub fn pointer_over(&mut self, options: &[PickerOption], index: usize, at: [f32; 2]) -> bool {
+        let moved = self.pointer.moved(at);
+        if !self.open || (self.keyboard && !moved) {
+            return false;
+        }
+        if enabled(options, index) {
+            self.highlighted = index;
+        }
+        std::mem::replace(&mut self.keyboard, false)
+    }
+
+    /// A wheel or trackpad scroll is sliding the rows under the pointer: they mustn't take the
+    /// keyboard's highlight from it.
+    pub fn park_pointer(&mut self) {
+        self.pointer.park();
     }
 
     pub fn toggle(&mut self, options: &[PickerOption], current: Option<&str>) {
@@ -153,6 +229,7 @@ impl PickerState {
 
     fn highlight(&mut self, index: Option<usize>) -> bool {
         self.keyboard = true;
+        self.pointer.park();
         match index {
             Some(i) if i != self.highlighted => {
                 self.highlighted = i;

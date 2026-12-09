@@ -128,3 +128,9 @@ fn collapsed_cards_behind_the_front_show_only_their_shell() {
     // A card the stack hides keeps its content hidden even in front.
     assert_eq!(content_opacity(false, 0), 0.0);
 }
+
+#[test]
+fn the_stack_fans_out_on_the_cards_own_spring() {
+    assert_eq!(STACK_SPRING, motion::SETTLE.enter);
+    assert_eq!((STACK_SPRING.duration, STACK_SPRING.bounce), (0.30, 0.0));
+}

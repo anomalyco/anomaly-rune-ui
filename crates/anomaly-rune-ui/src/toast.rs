@@ -8,8 +8,8 @@
 use std::rc::Rc;
 
 use rune::{
-    Color, Cx, Drag, Edge, El, Icon, LiveRegion, Phase, Shadow, Spring, TextStyle, Transition, Tx, col, el,
-    icon, row, text,
+    Color, Cx, Drag, Edge, El, Icon, LiveRegion, Phase, Spring, TextStyle, Transition, Tx, col, el, icon, row,
+    text,
 };
 use rune_kit::{Kit, ToastEffect, ToastEvent, ToastPage, ToastStack, glyphs};
 
@@ -25,8 +25,8 @@ pub const TOAST_WIDTH: f32 = 356.0;
 const FALLBACK_HEIGHT: f32 = 54.0;
 /// Duration of the subtle repeat-pulse bump when the front toast is triggered again.
 const PULSE_SECS: f64 = 0.22;
-/// Spring for stack expand/collapse movement (matches Sonner's 280ms curve).
-const STACK_SPRING: Spring = Spring::new(0.28, 0.0);
+/// Spring for the stack fanning out and gathering in: the cards' own [`motion::SETTLE`].
+const STACK_SPRING: Spring = motion::SETTLE.enter;
 /// Spring for the repeat-pulse bump.
 const PULSE_SPRING: Spring = Spring::new(0.16, 0.15);
 /// The status glyph, on the title's first line.
@@ -407,7 +407,9 @@ fn build_card<S: 'static>(
         let acc = Rc::clone(access);
         let handler = on_action.clone();
         let action_id = act.id.clone();
-        row()
+        // Lit from above like every control under the card's light.
+        let (rim_top, rim_bottom) = surface::control_rim(p);
+        let pill = row()
             .key("action")
             .role("button")
             .label(act.label.clone())
@@ -420,7 +422,7 @@ fn build_card<S: 'static>(
             .continuous_corners()
             .fill(tint(k, 0.08, 0.05))
             .hover(tint(k, 0.14, 0.09))
-            .box_shadow(inner_rim(k, 0.06, 0.08))
+            .border_gradient(surface::RIM, rim_top, rim_bottom)
             .focusable(true)
             .keyboard_focus_only()
             .focus_ring(2.0, 1.0, k.c.border_focus)
@@ -430,12 +432,13 @@ fn build_card<S: 'static>(
                 }
                 acc(s).dismiss(Some(id), tx);
             })
-            .child(text(act.label.clone()).font(ACTION_LABEL).color(p.text()).a11y_hidden())
+            .child(text(act.label.clone()).font(ACTION_LABEL).color(p.text()).a11y_hidden());
+        motion::tactile_press(pill, p)
     });
 
     let close_el = toast.closable.then(|| {
         let acc = Rc::clone(access);
-        row()
+        let close = row()
             .key("close")
             .role("button")
             .label("Dismiss notification")
@@ -451,7 +454,8 @@ fn build_card<S: 'static>(
             .keyboard_focus_only()
             .focus_ring(2.0, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
-            .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden())
+            .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden());
+        motion::tactile_press(close, p)
     });
 
     let inner = row()
@@ -521,11 +525,6 @@ fn deck_fill(p: Paint, depth: usize) -> Color {
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }
-}
-
-/// A half-point ring just inside the shape.
-fn inner_rim(k: &Kit, dark: f32, light: f32) -> Shadow {
-    Shadow { spread: 0.5, color: tint(k, dark, light), inset: true, ..Shadow::default() }
 }
 
 /// One semantic glyph per tone, all from one stroked family.

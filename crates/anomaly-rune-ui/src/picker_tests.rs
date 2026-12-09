@@ -180,3 +180,33 @@ fn fixed_width_and_placement_build() {
     assert_eq!(layer.len(), 1);
     assert_eq!(option_key("lang", 3), "lang-option-3");
 }
+
+#[test]
+fn a_resting_pointer_never_takes_the_keyboards_highlight() {
+    let options = languages();
+    let mut state = PickerState::new();
+    state.open(&options, Some("en"));
+    assert!(!state.pointer_over(&options, 3, [100.0, 50.0]), "the pointer's own hover paints");
+    assert_eq!(state.highlighted(), 3, "while the pointer steers, the highlight follows it quietly");
+    assert!(!state.shows_highlight());
+
+    assert!(state.select_next(&options));
+    assert_eq!(state.highlighted(), 4);
+    state.park_pointer();
+    assert!(!state.pointer_over(&options, 5, [100.0, 50.0]), "rows scrolled under a still pointer");
+    assert!(!state.pointer_over(&options, 5, [100.5, 50.8]), "a tremor under the slop");
+    assert_eq!(state.highlighted(), 4);
+    assert!(state.shows_highlight(), "the keyboard keeps its place");
+
+    assert!(state.pointer_over(&options, 2, [100.0, 52.0]), "a real move takes over, even onto a disabled row");
+    assert_eq!(state.highlighted(), 4, "a disabled row is never highlighted");
+    assert!(!state.shows_highlight());
+    assert!(!state.pointer_over(&options, 5, [100.0, 60.0]));
+    assert_eq!(state.highlighted(), 5);
+
+    state.close();
+    assert!(!state.pointer_over(&options, 1, [0.0, 0.0]), "a closed list ignores the pointer");
+    state.open_from_keyboard(&options, Some("en"));
+    assert!(!state.pointer_over(&options, 3, [100.0, 60.0]), "the first sighting after opening only parks it");
+    assert!(state.shows_highlight());
+}

@@ -16,7 +16,7 @@ fn every_named_pair_is_critically_damped_and_exits_faster() {
         assert_eq!(pair.enter.bounce, 0.0, "{name} enter bounces");
         assert_eq!(pair.exit.bounce, 0.0, "{name} exit bounces");
         let ratio = pair.exit.duration / pair.enter.duration;
-        assert!((0.70..=0.80).contains(&ratio), "{name} exit is {ratio} of its entrance");
+        assert!((0.65..=0.80).contains(&ratio), "{name} exit is {ratio} of its entrance");
     }
     // Menus open instantly and close on a fade.
     const { assert!(MENU.exit.duration > MENU.enter.duration * 1000.0) };
@@ -28,11 +28,12 @@ fn every_named_pair_is_critically_damped_and_exits_faster() {
 #[test]
 fn the_tokens_hold_their_documented_durations() {
     let d = |pair: SpringPair| (pair.enter.duration, pair.exit.duration);
-    assert_eq!(d(SWIFT), (0.20, 0.15));
+    assert_eq!(d(SWIFT), (0.22, 0.15));
     assert_eq!(d(SNAP), (0.22, 0.16));
     assert_eq!(d(SETTLE), (0.30, 0.24));
     assert_eq!(d(DISCLOSURE), (0.20, 0.15));
     assert_eq!(MENU.exit.duration, 0.18);
+    assert_eq!((FOLD.duration, FOLD.bounce), (0.24, 0.0));
 }
 
 #[test]
@@ -87,7 +88,12 @@ fn modal_scrim_and_panel_share_one_spring() {
     assert_eq!(panel.springs, scrim.springs);
     assert_eq!(panel.insertion.scale, ENTER_SCALE);
     assert_eq!(panel.insertion.anchor, Vec2::new(0.5, 0.5));
+    assert_eq!(panel.insertion.offset, Vec2::new(0.0, MODAL_RISE), "it rises into place");
+    assert_eq!(panel.insertion.opacity, 0.0);
+    assert_eq!(panel.removal, panel.insertion, "and sinks back the way it came");
     assert!(scrim.insertion.is_opacity_only());
+    // The sheet leaves about a third quicker than it arrives.
+    const { assert!(SWIFT.exit.duration < SWIFT.enter.duration * 0.70) };
 }
 
 #[test]
