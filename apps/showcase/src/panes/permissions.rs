@@ -26,7 +26,11 @@ pub fn render(s: &Studio, p: Paint) -> El {
     .key("permissions-accessory");
 
     let mut checklist = PermissionChecklist::new("system", "System access").accessory(accessory);
+    let mut pending = Vec::new();
     for (index, (permission, status)) in permissions().into_iter().zip(s.permissions).enumerate() {
+        if status == PermissionStatus::NeedsRestart {
+            pending.push(permission.title);
+        }
         checklist = checklist.row(
             PermissionRow::new(permission.key, permission.icon, permission.title, permission.purpose, status)
                 .highlighted(s.search.is_highlighted(permission.key))
@@ -34,14 +38,24 @@ pub fn render(s: &Studio, p: Paint) -> El {
         );
     }
 
-    let note = if s.permissions.contains(&PermissionStatus::NeedsRestart) {
-        Callout::info("permissions-note", "A relaunch finishes the job")
-            .description("macOS applies Accessibility and Screen Recording only after Anomaly Studio restarts.")
-    } else if all {
-        Callout::success("permissions-note", "All set").description("Dictation, capture and notifications all work.")
-    } else {
-        Callout::warning("permissions-note", "Some features are off")
-            .description("Allow the permissions above to turn them on.")
+    // Only the relaunch earns a note: one relaunch applies every pending permission, which no
+    // single row can say. Missing and granted permissions already speak for themselves above.
+    let note = relaunch_note(&pending).map(|copy| {
+        Callout::info("permissions-note", "Relaunch to finish")
+            .description(copy)
+            .role("status")
+            .build(p)
+    });
+    page(p, "permissions", std::iter::once(checklist.build(p)).chain(note))
+}
+
+/// "Accessibility and Screen Recording take effect after Anomaly Studio relaunches."
+fn relaunch_note(pending: &[&str]) -> Option<String> {
+    let names = match pending {
+        [] => return None,
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
-    page(p, "permissions", [checklist.build(p), note.role("status").build(p)])
+    let verb = if pending.len() == 1 { "takes" } else { "take" };
+    Some(format!("{names} {verb} effect after Anomaly Studio relaunches."))
 }
