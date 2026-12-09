@@ -276,6 +276,21 @@ fn the_accent_is_calm_and_its_marks_still_read() {
 }
 
 #[test]
+fn a_checked_checkbox_reads_as_on_not_disabled() {
+    for dark in [false, true] {
+        let k = kit(dark, DensityProfile::Utility);
+        let checked = k.metrics.checkbox.expect("Anomaly sets its checked checkbox colours");
+        assert_eq!((checked.fill, checked.border), (k.c.bg_accent, k.c.bg_accent));
+        // A graphic (WCAG 1.4.11): the box on the card, and its mark on the box.
+        let fill = wcag(checked.fill, k.c.bg_base);
+        let mark = wcag(checked.mark, checked.fill);
+        assert!(fill >= 3.0 && mark >= 3.0, "dark {dark}: box {fill:.2}:1, mark {mark:.2}:1");
+        // Neutral buttons keep OpenCode's own fill.
+        assert_eq!(k.c.bg_button_neutral, rune_theme_opencode::kit(dark).c.bg_button_neutral);
+    }
+}
+
+#[test]
 fn a_danger_button_reads_on_its_neutral_fill() {
     for dark in [false, true] {
         let c = kit(dark, DensityProfile::Utility).c;

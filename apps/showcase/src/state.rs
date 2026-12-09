@@ -2,7 +2,7 @@
 //! Sonner toasts with real Undo snapshots, copy button states, and each pane's settings.
 
 use anomaly_rune_ui::{
-    Channel, CopyButtonState, DensityProfile, PaletteState, PermissionStatus, PickerState, ScrimBounds,
+    Channel, CopyButtonState, DensityProfile, MenuState, PaletteState, PermissionStatus, PickerState, ScrimBounds,
     SettingEntry, SettingsSearchState, ShortcutRecorderState, SidebarState, Toast, ToastHost,
     UpdateStatus,
 };
@@ -330,6 +330,9 @@ pub struct Studio {
     pub search: SettingsSearchState,
     pub toasts: ToastHost,
     pub general: General,
+    /// The General pane's header `⋯` menu, and the settings its Reset replaced.
+    pub general_menu: MenuState,
+    pub prev_general: Option<General>,
     pub shortcuts: Shortcuts,
     pub permissions: [PermissionStatus; 4],
     pub prev_permissions: Option<[PermissionStatus; 4]>,
@@ -355,6 +358,8 @@ impl Default for Studio {
             search: SettingsSearchState::default(),
             toasts: ToastHost::new(),
             general: General::default(),
+            general_menu: MenuState::new(),
+            prev_general: None,
             shortcuts: Shortcuts::default(),
             permissions: [
                 PermissionStatus::Granted,
@@ -386,6 +391,7 @@ impl Studio {
     pub fn go(&mut self, pane: Pane) {
         self.pane = pane;
         self.general.language_picker.close();
+        self.general_menu.close();
     }
 
     /// Switches density; the sidebar takes the new profile's width.
@@ -411,6 +417,7 @@ impl Studio {
                     self.toast(Toast::new("Restored previous permissions"), tx);
                 }
             }
+            "undo-general" => crate::actions::undo_reset(self, tx),
             "undo-shortcuts" => {
                 if let Some(prev) = self.prev_shortcuts.take() {
                     self.shortcuts = prev;

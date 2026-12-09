@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod actions;
 mod chrome;
 mod commands;
 mod panes;
@@ -15,10 +16,15 @@ use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
 
 use state::{ModalKind, Pane, Studio};
 
-/// Keys nothing focused took: ⌘K toggles Quick Jump, ⌘\ and ⌘B the sidebar, and ⌘1–⌘6 switch
-/// panes. Escape dismissal for modals and the palette is handled natively by Rune's `.modal(...)`.
-fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
+/// Keys nothing focused took: ⌘K toggles Quick Jump, ⌘\ and ⌘B the sidebar, ⇧⌘E exports
+/// settings, and ⌘1–⌘6 switch panes. Escape dismissal for modals and the palette is handled
+/// natively by Rune's `.modal(...)`.
+fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let plain = !ev.mods.shift && !ev.mods.alt;
+    if ev.is_command('e') && ev.mods.shift && !ev.mods.alt && s.modal.is_none() {
+        actions::run(s, actions::EXPORT, tx);
+        return true;
+    }
     if ev.is_command('k') && plain {
         if s.modal.is_none() {
             s.palette.toggle();
@@ -40,6 +46,12 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     false
+}
+
+/// The General pane with its header menu open from the keyboard, its first command lit.
+fn open_general_menu(s: &mut Studio) {
+    s.go(Pane::General);
+    s.general_menu.open_from_keyboard(&actions::entries());
 }
 
 /// The General pane with its language picker open and the keyboard's highlight one row down.
@@ -118,6 +130,11 @@ fn spec() -> AppSpec<Studio> {
             ("form-picker", |s| {
                 s.open_modal(ModalKind::Form);
                 s.form.visibility_picker.open_from_keyboard(&panes::modals::visibility_options(), Some("team"));
+            }),
+            ("menu", open_general_menu),
+            ("menu-light", |s| {
+                s.dark = Some(false);
+                open_general_menu(s);
             }),
             ("picker", open_language_picker),
             ("picker-light", |s| {

@@ -22,16 +22,17 @@ cargo run -p anomaly-showcase
 
 | Pane | What it shows |
 | --- | --- |
-| General | Settings cards with icons, switches, segmented controls, a select, description, status and problem lines, and rows with no control |
+| General | Settings cards with icons, switches, segmented controls, a language Picker, description, status and problem lines, and a header `⋯` ActionMenu (Export, Copy diagnostics, Reset with Undo) |
 | Shortcuts | A clickable strip of 3D keycaps that sink on a spring (modifiers latch), and inline and field recorders with real key capture and reserved-chord conflicts |
-| Appearance | Surfaces and elevation, radii and borders, the type ramp, status badges and dots, buttons and Anomaly's callouts |
+| Appearance | Surfaces and elevation, radii and borders, the type ramp, status pills and dots, buttons and live controls, toasts, callouts, and an EmptyState |
 | Permissions | Microphone, Accessibility, Screen Recording and Notifications, each moving Required → Needs restart → Granted |
 | Modals | Narrow confirmation, medium form and wide reference modals, over a content-inset or full-window scrim |
-| About | App mark, version and build, an update check (Up to date → Checking → Update available), and links |
+| About | App mark, a channel StatusPill, version and build, an update check (Up to date → Checking → Update available), and links |
 
 - **⌘K** (Ctrl+K off macOS), or the sidebar's Quick Jump pill, opens the palette from any pane. It
   fuzzy-searches panes, appearance, density, modals and actions; ↑↓ move, ↵ runs, Esc closes.
-- **⌘1–⌘6** switch panes.
+- **⌘1–⌘6** switch panes; **⇧⌘E** exports settings, as the General menu shows.
+- The sidebar's Permissions count is a compact StatusPill.
 - **⌘\\** or **⌘B** hides and shows the sidebar; drag the seam beside the panel to resize it.
 - The sidebar's foot switches **Light/Dark** and the **density profile** live.
 
@@ -74,10 +75,15 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 crates/anomaly-rune-ui/src/
   theme.rs             Paint, Metrics, cached Kit, tones, motion tokens on the kit
   theme/profiles.rs    The Utility, Vault and Workspace density profiles
-  surface.rs           SurfaceLevel (Panel, Card, Floating, Overlay): one top-lit rim and shadow set
+  surface.rs           SurfaceLevel (Panel, Card, Floating, Overlay): one top-lit rim and shadow set;
+                       control_field and mini_caps, the one mold for fields and miniature keycaps
   motion.rs            SWIFT/SNAP/MENU/SETTLE/DISCLOSURE springs; modal, popover and menu transitions
   picker.rs            Picker (Inline and Field), its anchored top-lit listbox and keyboard handling
   picker/state.rs      PickerState (open, highlight, type-ahead) and PickerOption
+  menu.rs              ActionMenu: an anchored top-lit command menu with shortcuts, checks, danger items
+  menu/state.rs        MenuState, MenuItem, MenuEntry, MenuKey
+  status_pill.rs       StatusPill: a short word or count in a tone, with an optional dot
+  empty_state.rs       EmptyState: emblem, title, one line, an action and a keycap hint
   color.rs             Status inks, washes and signals; WCAG, Stevens Φ and CVD maths
   layout.rs            ShellLayout breakpoints read from the layout tree
   callout.rs           Callout: a quiet tinted status note on the card edge
@@ -105,8 +111,8 @@ apps/showcase/         Anomaly Studio (binary `anomaly-showcase`)
 rather than a raw `Kit`, so a density or appearance change reaches every one of them.
 
 **The kit** is `rune_theme_opencode::kit(dark)` with Anomaly's overrides applied in Rust: calm
-status colours, the profile's radii and segment padding, label-sized segments, and Escape
-closing popovers wherever focus is. It's built once per (appearance, profile, colour space) and cached in a static.
+status colours, a steel-blue accent shared by on switches and checked checkboxes, the profile's
+radii and segment padding, label-sized segments, and Escape closing popovers wherever focus is. It's built once per (appearance, profile, colour space) and cached in a static.
 
 **Light.** Every raised surface is lit from above: a half-point rim brighter along its top edge
 than its bottom, a faint catch-light inside the top edge in dark, and shadows that lengthen
@@ -119,7 +125,7 @@ asked for, and ⌘K has no motion at all. Under Reduce Motion everything becomes
 
 **Colour.** The neutrals are OpenCode's exactly. Each status role has three materials: an ink
 for words and line icons, an 8% wash and 20% rim of its signal over the card for callouts and
-badges, and a higher-chroma signal for 7–8 pt dots. The tests hold every neutral and status pair
+status pills, and a higher-chroma signal for 7–8 pt dots. The tests hold every neutral and status pair
 to both WCAG 2.1 and a polarity-aware Stevens contrast floor, and keep Ok, Warn and Danger at
 least ΔE_OK 0.045 apart under simulated deuteranopia and protanopia.
 

@@ -1,18 +1,26 @@
-//! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours, every
-//! button and live control, and the toasts, copy morph and callouts that answer an action.
+//! Appearance: surfaces and elevation, borders and radii, the type ramp, status pills and dots,
+//! every button and live control, the toasts, copy morph and callouts that answer an action, and
+//! the empty state a list shows before it has anything in it.
 
 use anomaly_rune_ui::surface::{self, SurfaceLevel};
-use anomaly_rune_ui::{Callout, CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
+use anomaly_rune_ui::{
+    Callout, CopyButton, EmptyState, Paint, SettingsRow, SettingsSection, StatusPill, Toast, Tone, page,
+};
 use rune::{Color, El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, SegmentedControl, Slider};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, SegmentedControl, Slider};
+use rune_theme_opencode::icons;
 
-use crate::state::{SCALE_RANGE, SEGMENTS, Studio};
+use crate::state::{PRIMARY, SCALE_RANGE, SEGMENTS, Studio};
 
 /// A labelled copy button's inset after its label.
 const COPY_LABEL_TRAIL: f32 = 8.0;
 
 pub fn render(s: &Studio, p: Paint) -> El {
-    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), controls(s, p), feedback(s, p)])
+    page(
+        p,
+        "appearance",
+        [surfaces(p), borders(p), typography(p), status(p), controls(s, p), feedback(s, p), empty_state(p)],
+    )
 }
 
 /// One elevation step: a step chip top right, its name and token bottom left.
@@ -155,16 +163,17 @@ fn typography(p: Paint) -> El {
 }
 
 fn status(p: Paint) -> El {
-    let badges = row()
-        .key("badges")
-        .gap(8.0)
+    let pill = |key: &str, label: &str, tone: Tone, dot: bool| StatusPill::new(label).key(key).tone(tone).dot(dot).build(p);
+    let pills = row()
+        .key("pills")
+        .gap(6.0)
         .center_y()
         .flex_wrap()
-        .child(Badge::new("Neutral").build(p.k))
-        .child(Badge::new("Accent").variant(BadgeVariant::Accent).build(p.k))
-        .child(Badge::new("Success").variant(BadgeVariant::Success).build(p.k))
-        .child(Badge::new("Warning").variant(BadgeVariant::Warning).build(p.k))
-        .child(Badge::new("Danger").variant(BadgeVariant::Danger).build(p.k));
+        .child(pill("pill-connected", "Connected", Tone::Success, true))
+        .child(pill("pill-syncing", "Syncing", Tone::Accent, true))
+        .child(pill("pill-required", "Required", Tone::Warning, true))
+        .child(pill("pill-offline", "Offline", Tone::Danger, true))
+        .child(pill("pill-beta", "Beta", Tone::Muted, false));
     let dot = |key: &str, tone: Tone, copy: &str| {
         row()
             .key(key.to_owned())
@@ -190,7 +199,7 @@ fn status(p: Paint) -> El {
                 .child(text("Live").font(p.tag()).color(p.accent())),
         );
     SettingsSection::new("status", "Status")
-        .row(SettingsRow::new("badges-row", "Badges").control(badges).build(p))
+        .row(SettingsRow::new("pills-row", "Status pills").control(pills).build(p))
         .row(SettingsRow::new("dots-row", "Status dots").control(dots).build(p))
         .row(SettingsRow::new("lines-row", "Status lines").status("Synced 2 minutes ago", Tone::Success).build(p))
         .row(SettingsRow::new("problem-row", "Problem lines").problem("The folder can't be reached.").build(p))
@@ -347,4 +356,20 @@ fn feedback(s: &Studio, p: Paint) -> El {
         )
         .below(callouts)
         .build(p)
+}
+
+/// A list before its first item: what will appear, and the one way to start.
+fn empty_state(p: Paint) -> El {
+    let create = Button::new("New workspace")
+        .variant(ButtonVariant::Neutral)
+        .control_size(ControlSize::Small)
+        .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Would create a workspace"), tx))
+        .build(p.k)
+        .key("empty-create");
+    let empty = EmptyState::new("empty-workspaces", &icons::FOLDER, "No saved workspaces yet")
+        .description("Save a window's layout to come back to it later.")
+        .action(create)
+        .hint(&[PRIMARY, "N"])
+        .build(p);
+    SettingsSection::new("empty", "Empty state").row(empty).build(p)
 }

@@ -6,13 +6,13 @@ use std::sync::OnceLock;
 
 use anomaly_rune_ui::{
     CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, SettingsSearch, SettingsShell,
-    SidebarState, ToastOverlay, app_mark, nav_group,
+    SidebarState, StatusPill, ToastOverlay, Tone, app_mark, nav_group,
 };
 use rune::{Cx, El, Tx, col, row, text};
-use rune_kit::{Badge, BadgeVariant, Kit, SegmentedControl, SegmentedMetrics};
+use rune_kit::{Kit, SegmentedControl, SegmentedMetrics};
 
 use crate::state::{PRIMARY, Pane, Studio, searchable_settings};
-use crate::{commands, panes};
+use crate::{actions, commands, panes};
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let p = Paint::from_cx(cx, s.dark, s.profile);
@@ -21,7 +21,11 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let body = panes::body(s, p, &mut layer);
     let search_bar = search_and_jump(s, p, &mut layer);
 
-    let shell = SettingsShell::new(s.pane.title(), body)
+    let mut shell = SettingsShell::new(s.pane.title(), body);
+    if s.pane == Pane::General {
+        shell = shell.action(actions::header_button(s, p, &mut layer));
+    }
+    let shell = shell
         .head(identity(p))
         .head(search_bar.clone().mb(6.0))
         .compact_head(search_and_jump_compact(s, p, &mut layer))
@@ -114,7 +118,8 @@ fn nav(s: &Studio, p: Paint) -> Vec<El> {
             .selected(s.pane == pane)
             .on_press(move |s: &mut Studio| s.go(pane));
         if pane == Pane::Permissions && required > 0 {
-            item = item.trailing(Badge::new(required.to_string()).variant(BadgeVariant::Warning).build(p.k).key("count"));
+            let count = StatusPill::new(required.to_string()).key("count").tone(Tone::Warning).tabular(true).compact(true);
+            item = item.trailing(count.build(p));
         }
         item.build(p)
     };

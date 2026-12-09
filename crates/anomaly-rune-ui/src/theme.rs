@@ -289,6 +289,9 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     let accent = Accent::for_appearance(dark);
     (k.c.bg_accent, k.c.border_focus) = (accent.fill, accent.focus);
     (k.c.text_accent, k.c.icon_accent) = (accent.ink, accent.ink);
+    // A checked box is an on switch in miniature: the accent with the knob's light mark, never
+    // the grey of a disabled control. Neutral buttons keep their own fill.
+    k.metrics.checkbox = Some(rune_kit::CheckboxColors { fill: accent.fill, border: accent.fill, mark: k.c.knob_on });
     k.radius = profile.metrics().radii.kit();
     // A segmented control sizes segments to their labels when an equal share would cut one.
     k.segments_fit_labels = true;

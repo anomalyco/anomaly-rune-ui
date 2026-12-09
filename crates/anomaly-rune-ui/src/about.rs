@@ -9,6 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::copy::{CopyButton, CopyButtonState};
 use crate::settings::{SettingsRow, SettingsSection};
+use crate::status_pill::StatusPill;
 use crate::theme::{Paint, Tone};
 
 /// Which builds an app takes.
@@ -143,24 +144,12 @@ pub fn app_mark(p: Paint, size: f32) -> El {
         .a11y_hidden()
 }
 
-/// The channel as a quiet pill: a faint tint, a hairline ring and the tone's ink.
+/// The channel as a [`StatusPill`]: quiet for Stable, a tint for the early channels.
 fn channel_pill(p: Paint, channel: Channel) -> El {
-    let tone = channel.tone();
-    let ink = p.tone(tone);
-    let (fill, ring) = match tone {
-        Tone::Muted => (p.k.c.text_base.alpha(0.06), p.k.c.text_base.alpha(0.12)),
-        _ => (ink.alpha(if p.dark() { 0.14 } else { 0.10 }), ink.alpha(0.26)),
-    };
-    let height = 18.0;
-    row()
+    StatusPill::new(channel.label())
         .key("channel")
-        .h(height)
-        .px(7.0)
-        .radius(height / 2.0)
-        .center()
-        .fill(fill)
-        .box_shadow(Shadow { spread: p.hair, color: ring, inset: true, ..Shadow::default() })
-        .child(text(channel.label()).key("channel-label").font(p.tag()).color(ink))
+        .tone(channel.tone())
+        .build(p)
         .role("status")
         .label(format!("{} channel", channel.label()))
 }

@@ -11,7 +11,7 @@
 use std::rc::Rc;
 
 use rune::{Color, El, ScrollSpec, Shadow, Span, TextStyle, Tx, TxHandler, col, el, icon, rich, row, text};
-use rune_kit::{FieldMetrics, Kit, TextInput};
+use rune_kit::{FieldMetrics, TextInput};
 
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
@@ -246,8 +246,8 @@ impl<S: 'static> CommandPalette<S> {
                 .center_y()
                 .radius(6.0)
                 .continuous_corners()
-                .fill(tint(k, 0.07, 0.05))
-                .box_shadow(inner_rim(k, 0.06, 0.06))
+                .fill(surface::tint(p, 0.07, 0.05))
+                .box_shadow(inner_rim(p, 0.06, 0.06))
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                     pop(s).pop_step();
                     tx.local_only();
@@ -257,7 +257,7 @@ impl<S: 'static> CommandPalette<S> {
                 .child(icon(k.glyph.caret_right, 12.0).color(c.icon_faint).a11y_hidden());
             head = head.child(k.interactive(chip));
         }
-        head.child(search).child(keycaps(p, "esc-hint", &["esc"], CAP_H))
+        head.child(search).child(surface::mini_caps(p, "esc-hint", &["esc"], CAP_H))
     }
 
     fn row(&self, p: Paint, active_items: &[PaletteItem], at: usize, hit: &Hit, on: bool) -> El {
@@ -287,7 +287,7 @@ impl<S: 'static> CommandPalette<S> {
                     .a11y_hidden(),
             )
         } else if !item.keys.is_empty() {
-            Some(keycaps(p, "keys", &item.keys, CAP_H))
+            Some(surface::mini_caps(p, "keys", &item.keys, CAP_H))
         } else {
             None
         };
@@ -304,7 +304,7 @@ impl<S: 'static> CommandPalette<S> {
             .radius(ROW_RADIUS)
             .continuous_corners()
             .center_y()
-            .fill(if on { tint(k, 0.075, 0.055) } else { Color::TRANSPARENT })
+            .fill(if on { surface::tint(p, 0.075, 0.055) } else { Color::TRANSPARENT })
             .on_hover_handler(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
                 let st = hover(s);
                 if st.selected(usize::MAX) == Some(at) {
@@ -390,39 +390,9 @@ pub fn list_height(rows: usize, headings: usize) -> f32 {
     2.0 * PAD + rows as f32 * ROW_H + headings as f32 * HEADING_H + items.saturating_sub(1) as f32
 }
 
-/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
-fn tint(k: &Kit, dark: f32, light: f32) -> Color {
-    if k.dark { k.light(dark) } else { k.dark_a(light) }
-}
-
 /// A half-point ring just inside the shape.
-fn inner_rim(k: &Kit, dark: f32, light: f32) -> Shadow {
-    Shadow { spread: 0.5, color: tint(k, dark, light), inset: true, ..Shadow::default() }
-}
-
-/// Miniature keycaps for a shortcut: one square-or-wider cap per key, on a translucent fill
-/// with a half-point inner rim.
-fn keycaps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
-    let k = p.k;
-    let font = TextStyle { line_height: 12.0, ..p.tag() };
-    let font = if h < CAP_H { TextStyle { size: 10.5, ..font } } else { font };
-    row().key(key.to_owned()).gap(3.0).center_y().a11y_hidden().children(
-        keys.iter().enumerate().map(|(at, legend)| {
-            let legend = legend.as_ref();
-            let shown = if legend.chars().count() == 1 { legend.to_uppercase() } else { legend.to_owned() };
-            row()
-                .key(format!("cap-{at}"))
-                .min_w(h)
-                .h(h)
-                .px(5.0)
-                .center()
-                .radius(5.0)
-                .continuous_corners()
-                .fill(tint(k, 0.07, 0.045))
-                .box_shadow(inner_rim(k, 0.05, 0.06))
-                .child(text(shown).font(font).color(k.c.text_muted))
-        }),
-    )
+fn inner_rim(p: Paint, dark: f32, light: f32) -> Shadow {
+    Shadow { spread: 0.5, color: surface::tint(p, dark, light), inset: true, ..Shadow::default() }
 }
 
 fn heading(p: Paint, label: &str) -> El {
@@ -458,7 +428,7 @@ fn empty(p: Paint, in_step: bool) -> El {
 }
 
 fn rule(p: Paint, key: &str) -> El {
-    el().key(key).w_full().h(p.hair.max(0.5)).fill(tint(p.k, 0.07, 0.07)).a11y_hidden()
+    el().key(key).w_full().h(p.hair.max(0.5)).fill(surface::tint(p, 0.07, 0.07)).a11y_hidden()
 }
 
 fn footer(p: Paint, count: usize, in_step: bool) -> El {
@@ -467,7 +437,7 @@ fn footer(p: Paint, count: usize, in_step: bool) -> El {
             .key(key)
             .gap(6.0)
             .center_y()
-            .child(keycaps(p, "keys", keys, FOOT_CAP_H))
+            .child(surface::mini_caps(p, "keys", keys, FOOT_CAP_H))
             .child(text(label.to_owned()).font(p.meta()).color(p.muted()))
     };
     row()
@@ -477,7 +447,7 @@ fn footer(p: Paint, count: usize, in_step: bool) -> El {
         .px(PAD + INSET)
         .gap(16.0)
         .center_y()
-        .fill(tint(p.k, 0.02, 0.02))
+        .fill(surface::tint(p, 0.02, 0.02))
         // With nothing listed there's nothing to move to or run.
         .children((count > 0).then(|| hint("hint-move", &["↑", "↓"], "Navigate")))
         .children((count > 0).then(|| hint("hint-run", &["↵"], "Run")))

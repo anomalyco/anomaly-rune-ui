@@ -406,3 +406,55 @@ fn grant_all_ends_on_the_row_buttons_rail() {
     let rail = action[0] + action[2];
     assert!((label_end - rail).abs() < 0.5, "Grant all's label ends at {label_end}, the row buttons at {rail}");
 }
+
+#[test]
+fn the_general_header_menu_opens_chooses_and_answers_with_a_toast() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::General));
+    rt.frame(0.1);
+    assert!(rt.find(actions::MORE_KEY).is_some(), "General has a header menu button");
+    assert!(rt.find("general-actions-menu").is_none());
+
+    rt.click(actions::MORE_KEY);
+    rt.frame(0.2);
+    assert!(rt.state.general_menu.is_open());
+    assert!(rt.find("general-actions-menu").is_some(), "the menu mounts while open");
+    rt.key(plain(Key::Down));
+    rt.key(plain(Key::Enter));
+    rt.frame(0.3);
+    assert!(!rt.state.general_menu.is_open(), "choosing closes the menu");
+    assert_eq!(rt.state.toasts.len(), 1, "Export settings answers with a toast");
+
+    rt.update(|s, _| s.general.sync = false);
+    rt.update(|s, tx| actions::run(s, actions::RESET, tx));
+    assert!(rt.state.general.sync, "Reset puts General back to its defaults");
+    rt.update(|s, tx| s.handle_toast_action("undo-general", tx));
+    assert!(!rt.state.general.sync, "Undo restores what Reset replaced");
+
+    rt.update(|s, _| s.go(Pane::About));
+    rt.frame(0.4);
+    assert!(rt.find(actions::MORE_KEY).is_none(), "the menu belongs to General's header");
+}
+
+#[test]
+fn shift_primary_e_exports_from_anywhere() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::Shortcuts));
+    rt.frame(0.1);
+    let mut ev = primary('e');
+    ev.mods.shift = true;
+    rt.key(ev);
+    rt.frame(0.2);
+    assert_eq!(rt.state.toasts.len(), 1);
+}
+
+#[test]
+fn every_library_component_is_on_screen() {
+    let mut rt = runtime_sized((860.0, 2400.0));
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.1);
+    for key in ["pill-connected", "pill-syncing", "pill-required", "pill-offline", "pill-beta", "empty-workspaces", "empty-create"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(rt.find("count").is_some(), "the sidebar's Permissions count is a status pill");
+}
