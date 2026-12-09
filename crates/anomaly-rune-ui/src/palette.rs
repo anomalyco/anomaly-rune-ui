@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use rune::{Color, El, ScrollSpec, Span, SpringPair, Transition, Tx, TxHandler, col, el, icon, rich, row, text};
+use rune::{Color, El, ScrollSpec, Span, Transition, Tx, TxHandler, col, el, icon, rich, row, text};
 use rune_kit::{Keybind, TextInput};
 
 use crate::theme::Paint;
@@ -303,11 +303,11 @@ impl<S: 'static> CommandPalette<S> {
     }
 
     /// Mounts the card on `layer` over a light scrim, near the top of the window. A press
-    /// outside or Escape closes it.
+    /// outside or Escape closes it. It opens and closes on the next frame: a shortcut pressed a
+    /// hundred times a day never waits on a fade.
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
         let dismiss = Rc::clone(&self.access);
         let focus_return = self.focus_return.clone();
-        let springs = SpringPair::new(p.k.motion.overlay, p.k.motion.overlay);
         let card = self.build(p);
         let scrim = p.k.c.scrim;
         layer.push(
@@ -315,7 +315,7 @@ impl<S: 'static> CommandPalette<S> {
                 .role("none")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .fill(scrim.alpha(scrim.a * 0.6))
-                .transition(Transition::opacity().springs(springs))
+                .transition(Transition::none())
                 .a11y_hidden(),
         );
         let mut modal_card = card.modal(true, move |s: &mut S| dismiss(s).close());
@@ -331,7 +331,7 @@ impl<S: 'static> CommandPalette<S> {
                 .pb(24.0)
                 .px(24.0)
                 .items_center()
-                .transition(Transition::scale(0.98).springs(springs))
+                .transition(Transition::none())
                 .child(modal_card),
         );
     }

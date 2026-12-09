@@ -3,7 +3,8 @@
 
 use anomaly_rune_ui::{
     Channel, CopyButtonState, DensityProfile, PaletteState, PermissionStatus, ScrimBounds,
-    SettingEntry, SettingsSearchState, ShortcutRecorderState, Toast, ToastHost, UpdateStatus,
+    SettingEntry, SettingsSearchState, ShortcutRecorderState, SidebarState, Toast, ToastHost,
+    UpdateStatus,
 };
 use rune::{Icon, Shortcut, TextEdit, Tx};
 use rune_theme_opencode::icons;
@@ -301,6 +302,7 @@ pub struct Studio {
     /// None follows the system.
     pub dark: Option<bool>,
     pub profile: DensityProfile,
+    pub sidebar: SidebarState,
     pub palette: PaletteState,
     pub search: SettingsSearchState,
     pub toasts: ToastHost,
@@ -324,6 +326,7 @@ impl Default for Studio {
             pane: Pane::General,
             dark: None,
             profile: DensityProfile::Utility,
+            sidebar: SidebarState::new(DensityProfile::Utility.metrics().sidebar_w),
             palette: PaletteState::default(),
             search: SettingsSearchState::default(),
             toasts: ToastHost::new(),
@@ -356,6 +359,12 @@ impl Studio {
     pub fn go(&mut self, pane: Pane) {
         self.pane = pane;
         self.general.language_open = false;
+    }
+
+    /// Switches density; the sidebar takes the new profile's width.
+    pub fn set_profile(&mut self, profile: DensityProfile) {
+        self.profile = profile;
+        self.sidebar.set_width(profile.metrics().sidebar_w);
     }
 
     pub fn set_dark(&mut self, dark: bool, tx: &mut Tx) {

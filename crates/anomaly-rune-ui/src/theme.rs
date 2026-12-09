@@ -1,15 +1,20 @@
 //! Anomaly's look, in plain Rust: one [`Kit`] per appearance and density, the page's rails
 //! ([`Metrics`]), modal widths, keycap geometry and the [`Paint`] every component draws with.
 //!
-//! The palette, type, elevation and fonts start from OpenCode's tokens (`rune-theme-opencode`),
-//! so Anomaly's apps sit next to OpenCode without a seam. Everything Anomaly decides on top of
-//! that (radii, density, rails, keycaps, modal widths) is a Rust constant here, checked at
-//! compile time where it can be.
+//! The neutral palette, type, elevation and fonts are OpenCode's (`rune-theme-opencode`), so
+//! Anomaly's apps sit next to OpenCode without a seam. Everything Anomaly decides on top of that
+//! (status colours, radii, density, rails, keycaps, modal widths) is Rust here, checked at
+//! compile time where it can be and by the contrast and colour-vision tests where it can't.
 
 use std::sync::OnceLock;
 
 use rune::{Color, El, TextStyle, text};
-use rune_kit::{Kit, Radius};
+use rune_kit::{Kit, Radius, StateColors};
+
+use crate::color::{self, StatusPalette};
+
+pub use crate::color::wcag as contrast;
+pub use crate::layout::ShellLayout;
 
 /// How dense a window is. Each profile is a whole set of rails, row heights and radii, drawn
 /// from the app that proved it.
@@ -108,7 +113,8 @@ pub struct Metrics {
     pub row_h_described: f32,
     /// A sidebar item and other small controls.
     pub row_h_compact: f32,
-    /// The pane header, which also moves the window.
+    /// The pane header, which also moves the window. Chrome rather than density: it shares the
+    /// macOS traffic lights' centre line, so it is the same in every profile.
     pub header_h: f32,
     /// A row's leading glyph, and the column it takes with its gap.
     pub icon: f32,
@@ -124,7 +130,8 @@ pub struct Metrics {
     pub nav_gap: f32,
     /// Cards stop growing here and centre in a wider panel.
     pub content_max: f32,
-    /// The content panel's inset from the window's top, right and bottom.
+    /// The content panel's inset on all four sides; the gap beside the sidebar holds its resize
+    /// handle. Chrome, the same in every profile.
     pub panel_inset: f32,
     pub radii: Radii,
 }
@@ -142,7 +149,7 @@ impl Metrics {
 
     /// The width cards get in a full-sidebar window `width` wide.
     pub const fn card_w(self, width: f32) -> f32 {
-        let room = width - self.sidebar_w - self.panel_inset - 2.0 * self.card_edge();
+        let room = width - self.sidebar_w - 2.0 * self.panel_inset - 2.0 * self.card_edge();
         if room > self.content_max { self.content_max } else { room }
     }
 
@@ -154,6 +161,13 @@ impl Metrics {
     }
 }
 
+/// The pane header's height: its centre line is the traffic lights', 8 + 48 / 2 = 32 pt down.
+pub const HEADER_H: f32 = 48.0;
+/// The content panel's inset from the window and the sidebar, on all four sides.
+pub const PANEL_INSET: f32 = 8.0;
+/// The content panel's corner, drawn continuous.
+pub const PANEL_RADIUS: f32 = 10.0;
+
 pub const UTILITY: Metrics = Metrics {
     gutter: 32.0,
     section_gap: 24.0,
@@ -164,7 +178,7 @@ pub const UTILITY: Metrics = Metrics {
     row_h: 48.0,
     row_h_described: 60.0,
     row_h_compact: 28.0,
-    header_h: 52.0,
+    header_h: HEADER_H,
     icon: 16.0,
     icon_lead: 28.0,
     dot: 8.0,
@@ -173,7 +187,7 @@ pub const UTILITY: Metrics = Metrics {
     segment_px: 8.0,
     nav_gap: 4.0,
     content_max: 720.0,
-    panel_inset: 8.0,
+    panel_inset: PANEL_INSET,
     radii: Radii { xs: 2.0, sm: 4.0, md: 6.0, lg: 8.0, xl: 10.0 },
 };
 
@@ -187,7 +201,7 @@ pub const VAULT: Metrics = Metrics {
     row_h: 40.0,
     row_h_described: 52.0,
     row_h_compact: 26.0,
-    header_h: 46.0,
+    header_h: HEADER_H,
     icon: 16.0,
     icon_lead: 26.0,
     dot: 7.0,
@@ -196,7 +210,7 @@ pub const VAULT: Metrics = Metrics {
     segment_px: 8.0,
     nav_gap: 2.0,
     content_max: 640.0,
-    panel_inset: 6.0,
+    panel_inset: PANEL_INSET,
     radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 14.0 },
 };
 
@@ -210,7 +224,7 @@ pub const WORKSPACE: Metrics = Metrics {
     row_h: 52.0,
     row_h_described: 66.0,
     row_h_compact: 30.0,
-    header_h: 56.0,
+    header_h: HEADER_H,
     icon: 16.0,
     icon_lead: 30.0,
     dot: 8.0,
@@ -219,7 +233,7 @@ pub const WORKSPACE: Metrics = Metrics {
     segment_px: 12.0,
     nav_gap: 4.0,
     content_max: 780.0,
-    panel_inset: 10.0,
+    panel_inset: PANEL_INSET,
     radii: Radii { xs: 2.0, sm: 5.0, md: 7.0, lg: 10.0, xl: 12.0 },
 };
 
@@ -290,7 +304,7 @@ const fn profile_holds(m: Metrics) -> bool {
         && m.row_h > m.row_h_compact
         && m.radii.ascending()
         // A Medium modal clears the sidebar over the content panel at desktop width.
-        && ModalWidth::Medium.px() + 2.0 * MODAL.margin <= DESKTOP_REF_W - m.sidebar_w - m.panel_inset
+        && ModalWidth::Medium.px() + 2.0 * MODAL.margin <= DESKTOP_REF_W - m.sidebar_w - 2.0 * m.panel_inset
         // A Narrow modal fits inside the smallest compact window with full margin.
         && ModalWidth::Narrow.px() + 2.0 * MODAL.margin <= WINDOW.min.0
         // Compact cards stay usable at the smallest window.
@@ -303,10 +317,11 @@ const fn profile_holds(m: Metrics) -> bool {
 const _: () = assert!(profile_holds(UTILITY));
 const _: () = assert!(profile_holds(VAULT));
 const _: () = assert!(profile_holds(WORKSPACE));
-// Utility is Hex's and Spaceman's page: a 16-point card edge, 600-point cards at desktop
-// reference width, and a keycap tray exactly as tall as a sidebar item.
+// Utility is Hex's and Spaceman's page: a 16-point card edge, 592-point cards at desktop
+// reference width (the panel inset on all four sides), and a keycap tray exactly as tall as a
+// sidebar item.
 const _: () = assert!(UTILITY.card_edge() == 16.0);
-const _: () = assert!(UTILITY.card_w(DESKTOP_REF_W) == 600.0);
+const _: () = assert!(UTILITY.card_w(DESKTOP_REF_W) == 592.0);
 const _: () = assert!(crate::keycaps::KeySize::Small.tray_h() == UTILITY.row_h_compact);
 const _: () = assert!(WINDOW.size.0 >= WINDOW.min.0 && WINDOW.size.1 >= WINDOW.min.1);
 
@@ -319,10 +334,18 @@ pub fn kit(dark: bool, profile: DensityProfile) -> &'static Kit {
     KITS[dark as usize][profile.index()][srgb as usize].get_or_init(|| build(dark, profile))
 }
 
-/// Builds the kit [`kit`] caches: OpenCode's palette, type and elevation with Anomaly's radii
-/// and component behaviour.
+/// Builds the kit [`kit`] caches: OpenCode's neutrals, type and elevation with Anomaly's status
+/// colours, radii and component behaviour.
 pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     let mut k = rune_theme_opencode::kit(dark).clone();
+    // Calm status roles: a few percent of each signal over the card, verified inks for words
+    // and line icons, and crisp signals for dots (see `crate::color`).
+    let status = StatusPalette::for_appearance(dark);
+    let card = k.c.bg_base;
+    k.c.success = status.success.over(card);
+    k.c.warning = status.warning.over(card);
+    k.c.danger = status.danger.over(card);
+    k.c.info = status.info.over(card);
     k.radius = profile.metrics().radii.kit();
     // A segmented control sizes segments to their labels when an equal share would cut one.
     k.segments_fit_labels = true;
@@ -337,14 +360,6 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     // Popovers close on Escape wherever focus is, as menus and modals do.
     k.popover_escape = true;
     k
-}
-
-/// WCAG contrast ratio of `fg` composited over `bg`, from 1 (none) to 21.
-pub fn contrast(fg: Color, bg: Color) -> f32 {
-    let fg = rune_kit::over(fg, bg);
-    let (a, b) = (fg.luminance(), bg.luminance());
-    let (hi, lo) = if a > b { (a, b) } else { (b, a) };
-    (hi + 0.05) / (lo + 0.05)
 }
 
 /// A colour's job in a line of status copy.
@@ -367,29 +382,6 @@ const DISPLAY: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
 const HEADLINE: TextStyle = TextStyle::new(22.0, 600.0).lh(28.0).tracking(-0.3);
 /// A section label's line: the label's own height, so its card sits `label_gap` under it.
 pub const SECTION_LABEL_LINE: f32 = 16.0;
-
-/// Responsive breakpoints measured from Rune's layout tree without rebuilding on every resize
-/// pixel: zero-capturing [`rune::Cx::layout_with`] closures only re-run the view on crossings.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ShellLayout {
-    /// Window width `< 800` pt: the sidebar collapses into a compact horizontal top bar.
-    pub compact_nav: bool,
-    /// Pane body width `< 520` pt: settings rows stack controls neatly beneath copy.
-    pub stacked_rows: bool,
-}
-
-impl ShellLayout {
-    pub const COMPACT_NAV_WIDTH: f32 = 800.0;
-    pub const STACKED_ROW_WIDTH: f32 = 520.0;
-
-    /// Measures breakpoints from `cx` using zero-capturing `layout_with` reads so normal resizing
-    /// within a bucket causes zero view rebuilds.
-    pub fn measure<S>(cx: &rune::Cx<S>) -> Self {
-        let compact_nav = cx.layout_with("window", |r| r[2] < Self::COMPACT_NAV_WIDTH).unwrap_or(false);
-        let stacked_rows = cx.layout_with("body", |r| r[2] < Self::STACKED_ROW_WIDTH).unwrap_or(false);
-        Self { compact_nav, stacked_rows }
-    }
-}
 
 /// Everything a component needs to paint itself: the kit, the density's rails, a device
 /// hairline, responsive breakpoints, and motion preference.
@@ -517,17 +509,41 @@ impl Paint {
         }
     }
 
-    /// The solid mark (status dot, check) for `tone`.
+    /// The solid mark (status dot, check) for `tone`: the role's signal, crisper than its ink
+    /// so a 7 pt dot never washes out.
     pub fn tone_mark(self, tone: Tone) -> Color {
         let c = &self.k.c;
         match tone {
             Tone::Muted => c.icon_faint,
             Tone::Neutral => c.icon_base,
-            Tone::Accent => c.icon_accent,
+            Tone::Accent => c.info.icon,
             Tone::Success => c.success.icon,
             Tone::Warning => c.warning.icon,
             Tone::Danger => c.danger.icon,
         }
+    }
+
+    /// The tinted wash, rim, ink and signal for a status `tone` (Accent is Info; Muted and
+    /// Neutral have none).
+    pub fn state(self, tone: Tone) -> Option<StateColors> {
+        let c = &self.k.c;
+        match tone {
+            Tone::Accent => Some(c.info),
+            Tone::Success => Some(c.success),
+            Tone::Warning => Some(c.warning),
+            Tone::Danger => Some(c.danger),
+            Tone::Muted | Tone::Neutral => None,
+        }
+    }
+
+    /// The content panel's 0.5 pt ring.
+    pub fn panel_ring(self) -> Color {
+        color::panel_ring(self.dark())
+    }
+
+    /// The content panel's drop shadows' colour.
+    pub fn panel_shadow(self) -> Color {
+        color::panel_shadow(self.dark())
     }
 
     /// A section label: above its card, on the page's text rail. Screen readers move between

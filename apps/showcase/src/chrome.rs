@@ -4,7 +4,7 @@
 
 use anomaly_rune_ui::{
     CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, SettingsSearch, SettingsShell,
-    ToastOverlay, app_mark, nav_group,
+    SidebarState, ToastOverlay, app_mark, nav_group,
 };
 use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::{Badge, BadgeVariant, SegmentedControl};
@@ -25,7 +25,8 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .compact_head(search_and_jump_compact(s, p, &mut layer))
         .nav(nav(s, p))
         .foot(switches(s, p, dark))
-        .compact_foot(compact_appearance(dark, p));
+        .compact_foot(compact_appearance(dark, p))
+        .sidebar(&s.sidebar, |s: &mut Studio| &mut s.sidebar);
 
     let window = shell.build(p);
     panes::modals::mount(s, p, &mut layer);
@@ -128,8 +129,8 @@ fn nav(s: &Studio, p: Paint) -> Vec<El> {
 }
 
 /// The sidebar's width less its insets: what its foot's controls get.
-pub fn sidebar_room(p: Paint) -> f32 {
-    p.m.sidebar_w - 2.0 * p.m.sidebar_px
+pub fn sidebar_room(p: Paint, sidebar: &SidebarState) -> f32 {
+    sidebar.room(p)
 }
 
 /// The density switch, every profile's name whole at every profile's sidebar width.
@@ -138,7 +139,7 @@ pub fn density_control(current: DensityProfile, width: f32) -> SegmentedControl 
     SegmentedControl::new(&labels, Some(current.index()))
         .label("Density")
         .width(Some(width))
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.profile = DensityProfile::from_index(index))
+        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.set_profile(DensityProfile::from_index(index)))
 }
 
 fn compact_appearance(dark: bool, p: Paint) -> El {
@@ -151,7 +152,7 @@ fn compact_appearance(dark: bool, p: Paint) -> El {
 }
 
 fn switches(s: &Studio, p: Paint, dark: bool) -> El {
-    let width = sidebar_room(p);
+    let width = sidebar_room(p, &s.sidebar);
     let label = |key: &str, copy: &str| {
         text(copy.to_owned()).key(key.to_owned()).font(p.tag()).color(p.faint()).px(2.0)
     };

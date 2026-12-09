@@ -40,6 +40,10 @@ pub fn items(s: &Studio, dark: bool) -> Vec<PaletteItem> {
             .subtitle("Narrow, Medium, Wide")
             .aliases(&["dialog", "sheet", "confirm", "form", "reference"])
             .submenu(),
+        PaletteItem::new("toggle-sidebar", if s.sidebar.open { "Hide sidebar" } else { "Show sidebar" }, LOOK)
+            .icon(if s.sidebar.open { &icons::LAYOUT_LEFT_FULL } else { &icons::LAYOUT_LEFT })
+            .keys(&[PRIMARY, "\\"])
+            .aliases(&["sidebar", "collapse", "expand", "navigation"]),
         PaletteItem::new("scrim-toggle", "Toggle scrim bounds", MODALS)
             .icon(&icons::LAYOUT_LEFT_PARTIAL)
             .subtitle(match s.scrim {
@@ -144,7 +148,7 @@ pub fn run(s: &mut Studio, id: &str, tx: &mut Tx) {
         .strip_prefix("density-")
         .and_then(|name| DensityProfile::ALL.into_iter().find(|p| p.label().eq_ignore_ascii_case(name)))
     {
-        s.profile = profile;
+        s.set_profile(profile);
         s.toast(Toast::success(format!("{} density", profile.label())), tx);
         return;
     }
@@ -163,6 +167,7 @@ pub fn run(s: &mut Studio, id: &str, tx: &mut Tx) {
             s.set_dark(true, tx);
             s.toast(Toast::new("Dark appearance"), tx);
         }
+        "toggle-sidebar" => s.sidebar.toggle(),
         "modal-confirm" => s.open_modal(ModalKind::Confirm),
         "modal-form" => s.open_modal(ModalKind::Form),
         "modal-reference" => s.open_modal(ModalKind::Reference),

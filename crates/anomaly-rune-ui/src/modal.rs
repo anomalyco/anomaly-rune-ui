@@ -5,7 +5,15 @@
 use rune::{El, ScrollSpec, SpringPair, Transition, Tx, TxHandler, col, el, row, text};
 use rune_headless::Dialog;
 
-use crate::theme::{MODAL, ModalWidth, Paint};
+use crate::settings::SidebarState;
+use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint};
+
+/// How far a modal's scrolling body reaches past its cards on every side. A scroll area clips to
+/// its own box, and a raised card's 0.5-point ring and soft drops sit just outside the card: with
+/// the clip on the card's edge the straight runs of the ring were cut while its rounded corners,
+/// which curve inside the box, survived as stray arcs. The body bleeds out by this much and pads
+/// back in, so cards keep their rail and their whole edge.
+const BODY_BLEED: f32 = 8.0;
 
 /// What a modal's scrim covers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -94,9 +102,11 @@ impl ModalPanel {
         let body = (!self.body.is_empty()).then(|| {
             col()
                 .key("modal-body")
-                .w_full()
                 .shrink()
                 .min_h(0.0)
+                .mx(-BODY_BLEED)
+                .my(-BODY_BLEED)
+                .padding(BODY_BLEED)
                 .scroll(ScrollSpec { stick_bottom: false })
                 .gap(MODAL.gap)
                 .children(self.body)
@@ -151,6 +161,7 @@ pub struct ModalSheet {
     close_disabled: bool,
     focus_return: Option<String>,
     close: Option<TxHandler>,
+    panel_left: Option<f32>,
 }
 
 impl ModalSheet {
@@ -163,7 +174,15 @@ impl ModalSheet {
             close_disabled: false,
             focus_return: None,
             close: None,
+            panel_left: None,
         }
+    }
+
+    /// Follows a live sidebar: a `ContentInset` scrim starts where the panel does, at the
+    /// sidebar's current width or the window's inset when it is collapsed.
+    pub fn sidebar(mut self, sidebar: &SidebarState) -> Self {
+        self.panel_left = Some(sidebar.panel_left());
+        self
     }
 
     pub fn bounds(mut self, bounds: ScrimBounds) -> Self {
@@ -215,7 +234,7 @@ impl ModalSheet {
         // so there is never an un-scrimmed phantom sidebar strip on the left.
         let scoped = self.bounds == ScrimBounds::ContentInset && !p.layout.compact_nav;
         let (left, inset, radius) = if scoped {
-            (m.sidebar_w, m.panel_inset, m.radii.lg)
+            (self.panel_left.unwrap_or(m.sidebar_w + PANEL_INSET), PANEL_INSET, PANEL_RADIUS)
         } else {
             (0.0, 0.0, 0.0)
         };

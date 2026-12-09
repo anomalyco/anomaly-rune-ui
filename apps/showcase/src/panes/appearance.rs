@@ -1,9 +1,9 @@
 //! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours,
 //! buttons, callouts, and interactive Sonner toast + copy micro-interaction triggers.
 
-use anomaly_rune_ui::{CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
+use anomaly_rune_ui::{Callout, CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
 use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
 
 use crate::state::Studio;
 
@@ -238,10 +238,22 @@ fn actions(s: &Studio, p: Paint) -> El {
     let callouts = col()
         .key("callouts")
         .gap(8.0)
-        .child(Callout::info().title("Sync is catching up").description("12 files are still uploading.").build(p.k))
-        .child(Callout::warning().title("Beta channel").description("Builds arrive a week or two early and may be rough.").build(p.k))
-        .child(Callout::success().title("All set").description("Every permission Anomaly Studio needs is granted.").build(p.k))
-        .child(Callout::danger().title("Can't reach the vault").description("Check your connection and try again.").build(p.k));
+        .child(Callout::info("callout-info", "Sync is catching up").description("12 files are still uploading.").build(p))
+        .child(
+            Callout::warning("callout-warning", "Beta channel")
+                .description("Builds arrive a week or two early and may be rough.")
+                .build(p),
+        )
+        .child(
+            Callout::success("callout-success", "All set")
+                .description("Every permission Anomaly Studio needs is granted.")
+                .build(p),
+        )
+        .child(
+            Callout::danger("callout-danger", "Can't reach the vault")
+                .description("Check your connection and try again.")
+                .build(p),
+        );
 
     SettingsSection::new("actions", "Buttons, toasts and callouts")
         .row(buttons)

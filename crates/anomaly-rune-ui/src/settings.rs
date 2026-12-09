@@ -1,9 +1,10 @@
-//! The settings page: a responsive shell (sidebar beside a raised panel at `>= 800` pt, compact
-//! top bar below `800` pt), titled sections of raised cards, rows on one text rail, inline
-//! selects, and feathered disclosures.
+//! The settings page: a responsive shell (a resizable, collapsible sidebar beside a raised panel
+//! at `>= 800` pt, a compact top bar below `800` pt), titled sections of raised cards, rows on
+//! one text rail, inline selects, and feathered disclosures.
 
 mod controls;
 mod shell;
+mod sidebar;
 
 pub use controls::DISCLOSURE_FEATHER;
 pub use controls::DISCLOSURE_SPRING;
@@ -13,6 +14,12 @@ pub use shell::NavItem;
 pub use shell::SettingsShell;
 pub use shell::nav_group;
 pub use shell::scroll_body;
+pub use sidebar::COLLAPSED_SLOT;
+pub use sidebar::SIDEBAR_MAX;
+pub use sidebar::SIDEBAR_MIN;
+pub use sidebar::SIDEBAR_SPRING;
+pub use sidebar::SidebarState;
+pub use sidebar::TRAFFIC_LIGHTS_END;
 
 use rune::{El, Icon, LiveRegion, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::ShortcutRecorderState;

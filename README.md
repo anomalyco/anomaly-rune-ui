@@ -24,7 +24,7 @@ cargo run -p anomaly-showcase
 | --- | --- |
 | General | Settings cards with icons, switches, segmented controls, a select, description, status and problem lines, and rows with no control |
 | Shortcuts | A clickable strip of 3D keycaps that sink on a spring (modifiers latch), and inline and field recorders with real key capture and reserved-chord conflicts |
-| Appearance | Surfaces and elevation, radii and borders, the type ramp, status badges and dots, buttons and callouts |
+| Appearance | Surfaces and elevation, radii and borders, the type ramp, status badges and dots, buttons and Anomaly's callouts |
 | Permissions | Microphone, Accessibility, Screen Recording and Notifications, each moving Required → Needs restart → Granted |
 | Modals | Narrow confirmation, medium form and wide reference modals, over a content-inset or full-window scrim |
 | About | App mark, version and build, an update check (Up to date → Checking → Update available), and links |
@@ -32,6 +32,7 @@ cargo run -p anomaly-showcase
 - **⌘K** (Ctrl+K off macOS), or the sidebar's Quick Jump pill, opens the palette from any pane. It
   fuzzy-searches panes, appearance, density, modals and actions; ↑↓ move, ↵ runs, Esc closes.
 - **⌘1–⌘6** switch panes.
+- **⌘\\** or **⌘B** hides and shows the sidebar; drag the seam beside the panel to resize it.
 - The sidebar's foot switches **Light/Dark** and the **density profile** live.
 
 Debug builds include Rune's headless tooling, so you can render snapshots without a display:
@@ -71,9 +72,13 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 
 ```
 crates/anomaly-rune-ui/src/
-  theme.rs             Paint, ShellLayout, Metrics, density profiles, cached Kit, tones, surfaces
+  theme.rs             Paint, Metrics, density profiles, cached Kit, tones, surfaces
+  color.rs             Status inks, washes and signals; WCAG, Stevens Φ and CVD maths
+  layout.rs            ShellLayout breakpoints read from the layout tree
+  callout.rs           Callout: a quiet tinted status note on the card edge
   settings.rs          SettingsRow / Card / Section, page, caption
   settings/shell.rs    Responsive SettingsShell (<800pt topbar), NavItem, nav_group, scroll_body
+  settings/sidebar.rs  SidebarState, the seam's resize handle and the floating sidebar toggle
   settings/controls.rs SettingsSelect (over rune_kit::Select), SettingsDisclosure (0.18s fold)
   settings_search.rs   Inline Settings search with fuzzy highlights and 1.2s jump-to-row flash
   toast.rs             Sonner-style ToastHost & ToastOverlay (hover-spread, pause, pulse, actions)
@@ -94,9 +99,20 @@ apps/showcase/         Anomaly Studio (binary `anomaly-showcase`)
 `p.muted()`, `p.row_title()`, `p.meta()`, `p.tone(Tone::Success)`, …). Components take `Paint`
 rather than a raw `Kit`, so a density or appearance change reaches every one of them.
 
-**The kit** is `rune_theme_opencode::kit(dark)` with Anomaly's overrides applied in Rust: the
-profile's radii and segment padding, label-sized segments, and Escape closing popovers wherever
-focus is. It's built once per (appearance, profile, colour space) and cached in a static.
+**The kit** is `rune_theme_opencode::kit(dark)` with Anomaly's overrides applied in Rust: calm
+status colours, the profile's radii and segment padding, label-sized segments, and Escape
+closing popovers wherever focus is. It's built once per (appearance, profile, colour space) and cached in a static.
+
+**Colour.** The neutrals are OpenCode's exactly. Each status role has three materials: an ink
+for words and line icons, an 8% wash and 20% rim of its signal over the card for callouts and
+badges, and a higher-chroma signal for 7–8 pt dots. The tests hold every neutral and status pair
+to both WCAG 2.1 and a polarity-aware Stevens contrast floor, and keep Ok, Warn and Danger at
+least ΔE_OK 0.045 apart under simulated deuteranopia and protanopia.
+
+**The shell** matches OpenCode's window: an 8-point inset on all four sides of a 10-point panel
+with a 0.5-point ring over two soft drops, a 48-point header on the traffic lights' centre line,
+and a sidebar that resizes from the seam and collapses on one spring while its toggle rides to
+the spot past the traffic lights.
 
 **Density profiles** come from the apps that proved them:
 

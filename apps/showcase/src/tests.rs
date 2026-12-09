@@ -275,11 +275,63 @@ fn the_sidebar_switches_read_whole_at_every_density() {
     for dark in [false, true] {
         for profile in DensityProfile::ALL {
             let p = anomaly_rune_ui::Paint::new(dark, profile, 1.0);
-            let width = chrome::sidebar_room(p);
+            let sidebar = anomaly_rune_ui::SidebarState::new(profile.metrics().sidebar_w);
+            let width = chrome::sidebar_room(p, &sidebar);
             assert!(
                 chrome::density_control(profile, width).labels_fit(p.k),
                 "density labels cut at {profile:?} ({width} pt)"
             );
         }
     }
+}
+
+#[test]
+fn primary_backslash_and_b_toggle_the_sidebar_and_its_controls_follow() {
+    let mut rt = runtime();
+    assert!(rt.state.sidebar.open);
+    assert!(rt.find("sidebar-resize").is_some(), "an open sidebar has its resize handle");
+    assert!(rt.find("sidebar-toggle").is_some());
+    rt.key(primary('\\'));
+    rt.frame(0.1);
+    assert!(!rt.state.sidebar.open, "⌘\\ hides the sidebar");
+    assert!(rt.find("sidebar-resize").is_none(), "a closed sidebar has nothing to resize");
+    assert!(rt.find("sidebar-toggle").is_some(), "the toggle stays, past the traffic lights");
+    rt.key(primary('b'));
+    rt.frame(0.2);
+    assert!(rt.state.sidebar.open, "⌘B shows it again");
+}
+
+#[test]
+fn the_sidebar_resizes_within_its_bounds_and_density_resets_it() {
+    let mut s = Studio::default();
+    s.sidebar.set_width(10.0);
+    assert_eq!(s.sidebar.width, anomaly_rune_ui::SIDEBAR_MIN);
+    s.sidebar.set_width(10_000.0);
+    assert_eq!(s.sidebar.width, anomaly_rune_ui::SIDEBAR_MAX);
+    s.set_profile(DensityProfile::Workspace);
+    assert_eq!(s.sidebar.width, DensityProfile::Workspace.metrics().sidebar_w);
+}
+
+#[test]
+fn quick_jump_opens_and_closes_on_the_next_frame() {
+    let mut rt = runtime();
+    rt.key(primary('k'));
+    rt.frame(0.016);
+    assert!(rt.find("palette").is_some(), "the palette is up on the next frame");
+    rt.key(plain(Key::Escape));
+    rt.frame(0.032);
+    assert!(rt.find("palette").is_none(), "and gone on the next frame");
+}
+
+#[test]
+fn callouts_are_anomalys_own() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.1);
+    for key in ["callout-info", "callout-warning", "callout-success", "callout-danger"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    rt.update(|s, _| s.go(Pane::Permissions));
+    rt.frame(0.2);
+    assert!(rt.find("permissions-note").is_some());
 }

@@ -1,9 +1,9 @@
 //! Permissions: what Anomaly Studio needs from macOS, each with its state and the one thing to
 //! do about it, backed by Undo-capable Sonner toasts.
 
-use anomaly_rune_ui::{Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page};
+use anomaly_rune_ui::{Callout, Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page};
 use rune::{El, Tx};
-use rune_kit::{Button, ButtonVariant, Callout, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::state::{Studio, permissions};
 
@@ -35,13 +35,13 @@ pub fn render(s: &Studio, p: Paint) -> El {
     }
 
     let note = if s.permissions.contains(&PermissionStatus::NeedsRestart) {
-        Callout::info()
-            .title("A relaunch finishes the job")
+        Callout::info("permissions-note", "A relaunch finishes the job")
             .description("macOS applies Accessibility and Screen Recording only after Anomaly Studio restarts.")
     } else if all {
-        Callout::success().title("All set").description("Dictation, capture and notifications all work.")
+        Callout::success("permissions-note", "All set").description("Dictation, capture and notifications all work.")
     } else {
-        Callout::warning().title("Some features are off").description("Allow the permissions above to turn them on.")
+        Callout::warning("permissions-note", "Some features are off")
+            .description("Allow the permissions above to turn them on.")
     };
-    page(p, "permissions", [checklist.build(p), note.build(p.k).key("permissions-note")])
+    page(p, "permissions", [checklist.build(p), note.role("status").build(p)])
 }

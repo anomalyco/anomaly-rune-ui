@@ -1,6 +1,7 @@
 //! Anomaly Studio: a fake Anomaly desktop utility that puts every `anomaly-rune-ui` component
 //! where a real app would. ⌘K (Ctrl+K off macOS) opens Quick Jump from anywhere; ⌘1–⌘6 switch
-//! panes; the sidebar's head filters settings inline; the foot switches appearance and density.
+//! panes; ⌘\ or ⌘B hides and shows the sidebar; the sidebar's head filters settings inline; the
+//! foot switches appearance and density.
 
 #![forbid(unsafe_code)]
 
@@ -14,13 +15,18 @@ use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
 
 use state::{ModalKind, Pane, Studio};
 
-/// Keys nothing focused took: ⌘K toggles Quick Jump and ⌘1–⌘6 switch panes.
-/// Escape dismissal for modals and the palette is handled natively by Rune's `.modal(...)`.
+/// Keys nothing focused took: ⌘K toggles Quick Jump, ⌘\ and ⌘B the sidebar, and ⌘1–⌘6 switch
+/// panes. Escape dismissal for modals and the palette is handled natively by Rune's `.modal(...)`.
 fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if ev.is_command('k') && !ev.mods.shift && !ev.mods.alt {
+    let plain = !ev.mods.shift && !ev.mods.alt;
+    if ev.is_command('k') && plain {
         if s.modal.is_none() {
             s.palette.toggle();
         }
+        return true;
+    }
+    if (ev.is_command('\\') || ev.is_command('b')) && plain && s.modal.is_none() && !s.palette.is_open() {
+        s.sidebar.toggle();
         return true;
     }
     if s.modal.is_none()
@@ -47,10 +53,14 @@ fn spec() -> AppSpec<Studio> {
             ("general", |_| {}),
             ("dark", |s| s.dark = Some(true)),
             ("light", |s| s.dark = Some(false)),
-            ("vault", |s| s.profile = anomaly_rune_ui::DensityProfile::Vault),
-            ("workspace", |s| s.profile = anomaly_rune_ui::DensityProfile::Workspace),
+            ("vault", |s| s.set_profile(anomaly_rune_ui::DensityProfile::Vault)),
+            ("workspace", |s| s.set_profile(anomaly_rune_ui::DensityProfile::Workspace)),
             ("shortcuts", |s| s.go(Pane::Shortcuts)),
             ("appearance", |s| s.go(Pane::Appearance)),
+            ("appearance-light", |s| {
+                s.go(Pane::Appearance);
+                s.dark = Some(false);
+            }),
             ("permissions", |s| s.go(Pane::Permissions)),
             ("modals", |s| s.go(Pane::Modals)),
             ("about", |s| s.go(Pane::About)),
@@ -67,6 +77,10 @@ fn spec() -> AppSpec<Studio> {
                 s.go(Pane::General);
                 s.general.sync_advanced_open = true;
             }),
+            ("sidebar-closed", |s| {
+                s.go(Pane::General);
+                s.sidebar.open = false;
+            }),
             ("narrow", |s| s.go(Pane::General)),
             ("compact", |s| s.go(Pane::General)),
         ],
@@ -78,10 +92,24 @@ fn spec() -> AppSpec<Studio> {
     }
 }
 
+/// The window: full-size content with the traffic lights on the pane header's centre line, and
+/// Rune's native Metal backend on macOS.
 fn app() -> App<Studio> {
-    App::new(spec())
-        .chrome(Chrome { full_size_content: true, traffic_lights: Some((18.0, 18.0)), drag_regions: true })
-        .window_options(WindowOptions { min_size: Some(WINDOW.min), resizable: true, ..Default::default() })
+    native_gpu(
+        App::new(spec())
+            .chrome(Chrome { full_size_content: true, traffic_lights: Some((25.0, 25.0)), drag_regions: true })
+            .window_options(WindowOptions { min_size: Some(WINDOW.min), resizable: true, ..Default::default() }),
+    )
+}
+
+#[cfg(target_os = "macos")]
+fn native_gpu(app: App<Studio>) -> App<Studio> {
+    app.gpu_backend(rune::GpuBackend::Metal)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn native_gpu(app: App<Studio>) -> App<Studio> {
+    app
 }
 
 fn main() {

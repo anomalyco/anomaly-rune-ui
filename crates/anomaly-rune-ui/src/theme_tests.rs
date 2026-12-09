@@ -102,3 +102,145 @@ fn paint_guards_its_hairline() {
     assert_eq!(p.m, VAULT);
     assert_eq!(Paint::new(false, DensityProfile::Utility, 0.0).hair, 1.0);
 }
+
+#[test]
+fn the_panel_is_chrome_the_same_in_every_profile() {
+    for profile in DensityProfile::ALL {
+        let m = profile.metrics();
+        assert_eq!((m.header_h, m.panel_inset), (HEADER_H, PANEL_INSET), "{profile:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Colour: neutral parity with OpenCode, and the dual contrast and colour-vision gates.
+
+use crate::color::{Cvd, delta_e, lightness, panel_ring, panel_shadow, simulate, stevens, wcag};
+
+/// WCAG 2.1 floor and Stevens |Φ| floor for each ink tier.
+const BODY: (f32, f32) = (7.0, 75.0);
+const QUIET: (f32, f32) = (4.5, 55.0);
+const FAINT: (f32, f32) = (3.0, 34.0);
+/// Machado ΔE_OK a colour-blind reader needs between two status colours (about two JNDs).
+const CVD_SEPARATION: f32 = 0.045;
+
+fn gate(what: &str, fg: Color, bg: Color, (min_wcag, min_phi): (f32, f32)) {
+    let (ratio, phi) = (wcag(fg, bg), stevens(fg, bg));
+    assert!(ratio >= min_wcag, "{what}: WCAG {ratio:.2} < {min_wcag}");
+    assert!(phi.abs() >= min_phi, "{what}: |Φ| {:.1} < {min_phi}", phi.abs());
+}
+
+fn roles(c: &rune_kit::Palette) -> [(&'static str, rune_kit::StateColors); 4] {
+    [("success", c.success), ("warning", c.warning), ("danger", c.danger), ("info", c.info)]
+}
+
+fn chroma(c: Color) -> f32 {
+    let [_, a, b, _] = c.to_oklab();
+    (a * a + b * b).sqrt()
+}
+
+#[test]
+fn neutrals_are_opencodes_exactly() {
+    let hexes = |dark: bool| {
+        let c = kit(dark, DensityProfile::Utility).c;
+        [c.bg_deep, c.bg_base, c.layer_01, c.layer_02].map(|c| c.hex())
+    };
+    assert_eq!(hexes(true), ["#080808ff", "#161616ff", "#242424ff", "#2e2e2eff"]);
+    assert_eq!(hexes(false), ["#fafafaff", "#ffffffff", "#fafafaff", "#f2f2f2ff"]);
+    assert_eq!(panel_ring(true).hex(), "#ffffff29");
+    assert_eq!(panel_ring(false).hex(), "#00000014");
+    assert_eq!(panel_shadow(true).hex(), "#0000004d");
+    assert_eq!(panel_shadow(false).hex(), "#00000014");
+}
+
+#[test]
+fn stevens_contrast_knows_polarity() {
+    let (black, white) = (Color::BLACK, Color::WHITE);
+    assert!(stevens(black, white) > 100.0, "dark on light is positive");
+    assert!(stevens(white, black) < -100.0, "light on dark is negative");
+    assert!(stevens(white, white).abs() < 1e-3);
+}
+
+#[test]
+fn neutral_inks_clear_both_gates_on_every_ground_they_sit_on() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        for (ground, bg) in [("card", c.bg_base), ("window", c.bg_deep)] {
+            gate(&format!("dark {dark} text on {ground}"), c.text_base, bg, BODY);
+            gate(&format!("dark {dark} muted on {ground}"), c.text_muted, bg, QUIET);
+            gate(&format!("dark {dark} faint on {ground}"), c.text_faint, bg, FAINT);
+        }
+    }
+}
+
+#[test]
+fn status_inks_clear_both_gates_on_the_card_and_on_their_own_wash() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        for (role, s) in roles(&c) {
+            gate(&format!("dark {dark} {role} ink on card"), s.fg, c.bg_base, QUIET);
+            gate(&format!("dark {dark} {role} ink on its wash"), s.fg, s.bg, QUIET);
+            // A callout's title and description sit on the wash.
+            gate(&format!("dark {dark} text on {role} wash"), c.text_base, s.bg, BODY);
+            gate(&format!("dark {dark} muted on {role} wash"), c.text_muted, s.bg, QUIET);
+            // A status dot is a graphic: WCAG 1.4.11 asks 3:1 against the card.
+            let dot = wcag(s.icon, c.bg_base);
+            assert!(dot >= 3.0, "dark {dark} {role} signal {dot:.2}:1");
+        }
+    }
+}
+
+#[test]
+fn washes_are_quiet_and_rims_restrained() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        for (role, s) in roles(&c) {
+            let (wash, rim) = (delta_e(s.bg, c.bg_base), delta_e(s.border, c.bg_base));
+            assert!((0.02..=0.07).contains(&wash), "dark {dark} {role} wash ΔE {wash:.3}");
+            assert!(rim > wash && rim <= 0.16, "dark {dark} {role} rim ΔE {rim:.3}");
+            assert!(wcag(s.bg, c.bg_base) <= 1.2, "dark {dark} {role}: the wash is a tint, not a block");
+            assert!(wcag(s.border, c.bg_base) <= 1.6, "dark {dark} {role}: the rim is a hairline, not a frame");
+        }
+    }
+}
+
+#[test]
+fn signals_are_crisper_than_inks() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        for (role, s) in roles(&c) {
+            assert!(chroma(s.icon) > chroma(s.fg), "dark {dark} {role}: a dot needs more chroma than words");
+        }
+    }
+}
+
+#[test]
+fn the_status_triple_stays_apart_under_deuteranopia_and_protanopia() {
+    for dark in [false, true] {
+        let status = StatusPalette::for_appearance(dark);
+        let [ok, warn, danger] = status.triple();
+        let pairs = [("ok/warn", ok, warn), ("ok/danger", ok, danger), ("warn/danger", warn, danger)];
+        for (pair, a, b) in pairs {
+            for cvd in Cvd::ALL {
+                for (material, x, y) in [("ink", a.ink, b.ink), ("signal", a.signal, b.signal)] {
+                    let d = delta_e(simulate(x, cvd), simulate(y, cvd));
+                    assert!(d >= CVD_SEPARATION, "dark {dark} {pair} {material} under {cvd:?}: ΔE {d:.3}");
+                }
+            }
+        }
+        // Never one lightness for green and red: Danger steps away from Ok.
+        let step = (lightness(ok.ink) - lightness(danger.ink)).abs();
+        assert!(step >= 0.05, "dark {dark}: Ok and Danger inks only {step:.3} apart in L");
+    }
+}
+
+#[test]
+fn the_kit_carries_the_status_palette() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Workspace).c;
+        let status = StatusPalette::for_appearance(dark);
+        assert_eq!(c.success.fg, status.success.ink);
+        assert_eq!(c.danger.icon, status.danger.signal);
+        let info = status.info.over(c.bg_base);
+        assert_eq!((c.info.bg, c.info.border), (info.bg, info.border));
+    }
+}

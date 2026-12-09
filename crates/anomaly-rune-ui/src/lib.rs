@@ -2,8 +2,8 @@
 //!
 //! Anomaly's own shared UI layer on [Rune](https://github.com/anomalyco/rune): one theme and a
 //! cohesive set of components lifted from Hex, Spaceman, Deadbolt, and OpenCode so every Anomaly
-//! app draws borders, radii, spacing, keycaps, settings rows, disclosures, toasts, modals and
-//! the ⌘K palette the same way.
+//! app draws borders, radii, spacing, keycaps, settings rows, disclosures, callouts, toasts,
+//! modals, the sidebar and the ⌘K palette the same way.
 //!
 //! Plain Rust on `rune`, `rune-headless` and `rune-kit`: no token files, no exporters. Git-pinned
 //! only and never published; it breaks freely while it settles.
@@ -21,8 +21,11 @@
 #![forbid(unsafe_code)]
 
 pub mod about;
+pub mod callout;
+pub mod color;
 pub mod copy;
 pub mod keycaps;
+pub mod layout;
 pub mod modal;
 pub mod palette;
 pub mod permissions;
@@ -38,6 +41,9 @@ pub use about::AboutPane;
 pub use about::Channel;
 pub use about::UpdateStatus;
 pub use about::app_mark;
+pub use callout::Callout;
+pub use color::Cvd;
+pub use color::StatusPalette;
 pub use copy::COPY_DURATION;
 pub use copy::CopyButton;
 pub use copy::CopyButtonState;
@@ -64,6 +70,9 @@ pub use permissions::PermissionRow;
 pub use permissions::PermissionStatus;
 pub use settings::DISCLOSURE_FEATHER;
 pub use settings::DISCLOSURE_SPRING;
+pub use settings::SIDEBAR_MAX;
+pub use settings::SIDEBAR_MIN;
+pub use settings::SIDEBAR_SPRING;
 pub use settings::NavItem;
 pub use settings::SettingsCard;
 pub use settings::SettingsDisclosure;
@@ -71,6 +80,7 @@ pub use settings::SettingsRow;
 pub use settings::SettingsSection;
 pub use settings::SettingsSelect;
 pub use settings::SettingsShell;
+pub use settings::SidebarState;
 pub use settings::caption;
 pub use settings::nav_group;
 pub use settings::page;
@@ -86,10 +96,13 @@ pub use shortcut_recorder::ShortcutRecorder;
 pub use shortcut_recorder::ShortcutRecorderState;
 pub use shortcut_recorder::problem;
 pub use theme::DensityProfile;
+pub use theme::HEADER_H;
 pub use theme::KEYS;
 pub use theme::MODAL;
 pub use theme::Metrics;
 pub use theme::ModalWidth;
+pub use theme::PANEL_INSET;
+pub use theme::PANEL_RADIUS;
 pub use theme::Paint;
 pub use theme::Radii;
 pub use theme::ShellLayout;
