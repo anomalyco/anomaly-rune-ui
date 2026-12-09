@@ -1,0 +1,256 @@
+use rune::{App, AppSpec, Cx, Direction, El, Env, Key, KeyEvent, Mods, Runtime, col};
+
+use super::*;
+use crate::theme::{DensityProfile, Paint};
+
+const DENSITIES: [&str; 3] = ["Utility", "Vault", "Workspace"];
+
+fn paint(dark: bool) -> Paint {
+    Paint::new(dark, DensityProfile::Utility, 2.0)
+}
+
+fn plain(key: Key) -> KeyEvent {
+    KeyEvent { key, mods: Mods::default() }
+}
+
+fn at(from: Option<usize>, key: Key) -> Option<usize> {
+    step(from, 3, &plain(key), Direction::Ltr)
+}
+
+#[test]
+fn arrows_walk_and_wrap_home_and_end_jump() {
+    assert_eq!(at(Some(0), Key::Right), Some(1));
+    assert_eq!(at(Some(2), Key::Right), Some(0), "wraps past the end");
+    assert_eq!(at(Some(0), Key::Left), Some(2), "wraps past the start");
+    assert_eq!(at(Some(1), Key::Down), Some(2));
+    assert_eq!(at(Some(1), Key::Up), Some(0));
+    assert_eq!(at(Some(1), Key::Home), Some(0));
+    assert_eq!(at(Some(0), Key::End), Some(2));
+    assert_eq!(at(None, Key::Right), Some(0), "nothing selected: the first");
+    assert_eq!(at(None, Key::Left), Some(2), "nothing selected: the last");
+}
+
+#[test]
+fn space_and_return_pick_the_focused_segment() {
+    assert_eq!(at(Some(1), Key::Enter), Some(1));
+    assert_eq!(at(Some(2), Key::Text(" ".into())), Some(2));
+    assert_eq!(at(None, Key::Enter), Some(0));
+}
+
+#[test]
+fn right_to_left_mirrors_the_horizontal_arrows_only() {
+    let rtl = |key| step(Some(1), 3, &plain(key), Direction::Rtl);
+    assert_eq!(rtl(Key::Right), Some(0));
+    assert_eq!(rtl(Key::Left), Some(2));
+    assert_eq!(rtl(Key::Down), Some(2));
+    assert_eq!(rtl(Key::Home), Some(0));
+}
+
+#[test]
+fn shortcuts_other_keys_and_empty_controls_pass_through() {
+    let cmd = KeyEvent { key: Key::Right, mods: Mods { cmd: true, ..Mods::default() } };
+    assert_eq!(step(Some(0), 3, &cmd, Direction::Ltr), None, "⌘→ belongs to the window");
+    assert_eq!(at(Some(0), Key::Tab), None, "Tab leaves the group");
+    assert_eq!(at(Some(0), Key::Text("a".into())), None);
+    assert_eq!(step(None, 0, &plain(Key::Right), Direction::Ltr), None);
+}
+
+#[test]
+fn out_of_range_selection_selects_nothing() {
+    let s = Segmented::new("s", &DENSITIES, Some(7));
+    assert_eq!(s.selected, None);
+    let _ = s.build(paint(true));
+}
+
+#[test]
+fn fit_sizes_each_segment_to_its_label() {
+    let p = paint(true);
+    let s = Segmented::new("s", &DENSITIES, Some(0)).fit();
+    let needs = s.needs(p);
+    let tracks = s.tracks(p);
+    for (need, track) in needs.iter().zip(&tracks) {
+        assert_eq!((track.min, track.share), (*need, 0.0));
+    }
+    assert!(needs[2] > needs[1], "Workspace is wider than Vault");
+    assert!(needs.iter().all(|&n| n > 2.0 * p.m.segment_px), "every label has ink");
+}
+
+#[test]
+fn a_fixed_width_shares_equally_and_never_cuts_a_label_it_can_hold() {
+    let p = paint(false);
+    let s = Segmented::new("s", &DENSITIES, Some(1)).width(Some(320.0));
+    assert!(s.labels_fit(p));
+    for (need, track) in s.needs(p).iter().zip(s.tracks(p)) {
+        assert_eq!((track.min, track.share), (*need, 1.0));
+    }
+    let cramped = Segmented::new("s", &DENSITIES, Some(1)).width(Some(60.0));
+    assert!(!cramped.labels_fit(p));
+    assert!(cramped.tracks(p).iter().all(|t| t.min == 0.0 && t.share == 1.0), "cut evenly, never overflow");
+    let fill = Segmented::new("s", &DENSITIES, Some(1)).width(None);
+    assert!(fill.labels_fit(p) && fill.tracks(p).iter().all(|t| t.min == 0.0 && t.share == 1.0));
+    let nonsense = Segmented::new("s", &DENSITIES, Some(1)).width(Some(f32::NAN));
+    assert_eq!(nonsense.width, Width::Fit);
+}
+
+#[test]
+fn compact_holds_every_density_name_at_180_points_in_every_profile() {
+    for profile in DensityProfile::ALL {
+        for dark in [false, true] {
+            let p = Paint::new(dark, profile, 2.0);
+            let s = Segmented::new("density", &DENSITIES, Some(0)).width(Some(180.0)).compact(true);
+            assert!(s.labels_fit(p), "{profile:?} dark {dark}: {:?}", s.needs(p));
+            let loose = Segmented::new("density", &DENSITIES, Some(0)).width(Some(180.0));
+            assert!(loose.needs(p).iter().sum::<f32>() > s.needs(p).iter().sum::<f32>());
+        }
+    }
+}
+
+#[test]
+fn builds_every_shape_in_both_appearances_and_under_reduce_motion() {
+    for dark in [false, true] {
+        for reduced in [false, true] {
+            let p = paint(dark).with_reduced_motion(reduced);
+            for selected in [None, Some(0), Some(2)] {
+                let _ = Segmented::new("a", &DENSITIES, selected).build(p);
+                let _ = Segmented::new("b", &DENSITIES, selected).width(Some(240.0)).label("Density").build(p);
+                let _ = Segmented::new("c", &DENSITIES, selected).width(None).compact(true).build(p);
+                let _ = Segmented::new("d", &DENSITIES, selected)
+                    .on_pick(|s: &mut Host, i, _| s.selected = i)
+                    .build(p);
+            }
+            let _ = Segmented::new("e", &[] as &[&str], None).build(p);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// In a window: where the pill is drawn, how it travels, and what the keyboard does.
+
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Equal,
+    Fit,
+    Compact,
+}
+
+struct Host {
+    selected: usize,
+    shape: Shape,
+    dark: bool,
+    reduced: bool,
+}
+
+fn init() -> Host {
+    Host { selected: 0, shape: Shape::Equal, dark: true, reduced: false }
+}
+
+fn view(s: &Host, _: &mut Cx<Host>) -> El {
+    let p = Paint::new(s.dark, DensityProfile::Utility, 2.0).with_reduced_motion(s.reduced);
+    let control = Segmented::new("seg", &DENSITIES, Some(s.selected)).label("Density");
+    let control = match s.shape {
+        Shape::Equal => control.width(Some(300.0)),
+        Shape::Fit => control.fit(),
+        Shape::Compact => control.width(Some(180.0)).compact(true),
+    };
+    let control = control.on_pick(|s: &mut Host, i, _| s.selected = i);
+    col().key("root").padding(20.0).child(control.build(p))
+}
+
+fn window(set: impl FnOnce(&mut Host)) -> Runtime<Host> {
+    let size = (420.0, 120.0);
+    let mut rt = App::new(AppSpec::new("Segmented", size, init, view)).headless_runtime(size, Env::new(true, 2.0));
+    rt.update(|s, _| set(s));
+    rt.frame(0.0);
+    rt
+}
+
+fn rect(rt: &Runtime<Host>, key: &str) -> [f32; 4] {
+    rt.presented(key).map(|(r, _)| r).unwrap_or_else(|| panic!("{key} is drawn"))
+}
+
+fn close(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.5)
+}
+
+#[test]
+fn the_pill_sits_exactly_on_its_segment_from_the_first_frame() {
+    for shape in [Shape::Equal, Shape::Fit, Shape::Compact] {
+        for selected in 0..3 {
+            let rt = window(|s| (s.shape, s.selected) = (shape, selected));
+            let (pill, seg) = (rect(&rt, "seg-pill"), rect(&rt, &format!("seg-{selected}")));
+            assert!(close(pill, seg), "shape {} #{selected}: pill {pill:?} segment {seg:?}", shape as u8);
+        }
+    }
+}
+
+#[test]
+fn equal_segments_share_the_width_and_fit_segments_hug_their_labels() {
+    let rt = window(|s| s.shape = Shape::Equal);
+    let widths = (0..3).map(|i| rect(&rt, &format!("seg-{i}"))[2]).collect::<Vec<_>>();
+    assert!(widths.iter().all(|w| (w - widths[0]).abs() < 0.5), "equal: {widths:?}");
+    assert!((widths.iter().sum::<f32>() - (300.0 - 2.0 * INSET)).abs() < 0.5);
+
+    let rt = window(|s| s.shape = Shape::Fit);
+    let fit = (0..3).map(|i| rect(&rt, &format!("seg-{i}"))[2]).collect::<Vec<_>>();
+    assert!(fit[2] > fit[1] && fit[0] > fit[1], "fit hugs Utility, Vault and Workspace: {fit:?}");
+
+    let rt = window(|s| s.shape = Shape::Compact);
+    assert!((rect(&rt, "seg")[2] - 180.0).abs() < 0.5, "compact keeps its 180 pt");
+}
+
+#[test]
+fn a_click_glides_the_pill_stretching_ahead_then_settling_whole() {
+    let mut rt = window(|s| s.shape = Shape::Equal);
+    let start = rect(&rt, "seg-pill");
+    rt.click("seg-2");
+    assert_eq!(rt.state.selected, 2);
+    rt.frame(0.06);
+    let mid = rect(&rt, "seg-pill");
+    let target = rect(&rt, "seg-2");
+    assert!(mid[0] > start[0] && mid[0] < target[0], "under way: {mid:?}");
+    assert!(mid[2] > start[2] + 1.0, "the leading edge runs ahead, so it stretches: {mid:?} from {start:?}");
+    rt.frame(2.0);
+    assert!(close(rect(&rt, "seg-pill"), target), "settles on the segment");
+}
+
+#[test]
+fn keys_land_the_pill_in_the_frame_they_are_pressed() {
+    let mut rt = window(|s| s.shape = Shape::Fit);
+    rt.key(plain(Key::Tab));
+    rt.frame(0.1);
+    let steps = [(Key::Right, 1), (Key::End, 2), (Key::Right, 0), (Key::Left, 2), (Key::Home, 0), (Key::Down, 1)];
+    for (n, (key, expect)) in steps.into_iter().enumerate() {
+        rt.key(plain(key.clone()));
+        // The very next frame, a sixtieth of a second on: already there.
+        rt.frame(0.2 + n as f64 * 0.5 + 1.0 / 60.0);
+        assert_eq!(rt.state.selected, expect, "{key:?}");
+        let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+        assert_eq!(focused, Some(format!("seg-{expect}")), "{key:?}: focus follows the pick");
+        let (pill, seg) = (rect(&rt, "seg-pill"), rect(&rt, &format!("seg-{expect}")));
+        assert!(close(pill, seg), "{key:?}: no glide for the keyboard, {pill:?} vs {seg:?}");
+    }
+}
+
+#[test]
+fn reduce_motion_lands_a_click_at_once() {
+    let mut rt = window(|s| s.reduced = true);
+    rt.click("seg-1");
+    rt.frame(0.02);
+    assert!(close(rect(&rt, "seg-pill"), rect(&rt, "seg-1")));
+}
+
+#[test]
+fn it_reads_as_a_named_radio_group_in_light_and_dark() {
+    for dark in [false, true] {
+        let rt = window(|s| s.dark = dark);
+        let elements = rt.elements();
+        let group = elements.iter().find(|e| e.key.as_deref() == Some("seg")).expect("the group is in the tree");
+        assert_eq!((group.role, group.label.as_deref()), ("radiogroup", Some("Density")));
+        for (i, name) in DENSITIES.iter().enumerate() {
+            let key = format!("seg-{i}");
+            let seg = elements.iter().find(|e| e.key.as_deref() == Some(key.as_str())).expect("segment");
+            assert_eq!(seg.role, "radio", "{key}");
+            assert_eq!(seg.label.as_deref(), Some(*name));
+        }
+    }
+}

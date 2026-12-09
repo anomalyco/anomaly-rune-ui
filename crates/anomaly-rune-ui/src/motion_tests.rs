@@ -1,4 +1,4 @@
-use rune::{Align, Side, Spring, SpringPair, Transition, Vec2};
+use rune::{Align, Side, Spring, SpringPair, Transition, Vec2, el};
 
 use super::*;
 use crate::theme::{DensityProfile, Paint};
@@ -128,4 +128,30 @@ fn the_shortcut_overlay_has_no_motion() {
     assert_eq!(t.springs, SpringPair::NONE);
     assert!(t.springs.enter.duration < 1e-3 && t.springs.exit.duration < 1e-3);
     assert!(t.insertion.shows_nothing() && t.removal.shows_nothing());
+}
+#[test]
+fn a_sliding_selection_leads_with_its_front_edge() {
+    const { assert!(LEAD.duration < TRAIL.duration) };
+    assert_eq!((LEAD.duration, TRAIL.duration), (0.15, 0.22));
+    assert_eq!(LEAD.bounce, 0.0, "the front edge never overshoots its target");
+    assert_eq!(TRAIL.bounce, 0.0, "the back edge gathers in without a wobble");
+}
+
+#[test]
+fn a_press_sinks_three_percent_and_springs_back_without_overshoot() {
+    assert_eq!(PRESS_SCALE, 0.97);
+    assert_eq!((POP_PRESS.enter.duration, POP_PRESS.exit.duration), (0.14, 0.22));
+    assert_eq!((POP_PRESS.enter.bounce, POP_PRESS.exit.bounce), (0.0, 0.0));
+    // The press answers before the release settles.
+    const { assert!(POP_PRESS.enter.duration < POP_PRESS.exit.duration) };
+}
+
+#[test]
+fn tactile_press_sets_the_pop_curves_and_stays_off_under_reduce_motion() {
+    let pressed = tactile_press(el().key("tile"), paint(false));
+    let (down, up) = pressed.press_motion_curves().expect("the press carries its own curves");
+    assert_eq!((down, up), (POP_PRESS.enter.into(), POP_PRESS.exit.into()));
+
+    let still = tactile_press(el().key("tile"), paint(true));
+    assert_eq!(still.press_motion_curves(), None, "Reduce Motion leaves the control as it was");
 }

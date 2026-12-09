@@ -1,13 +1,15 @@
 //! Copy-to-clipboard button whose glyph morphs into a success checkmark on a `0.14s`
 //! critically damped spring (an instant swap under Reduce Motion) and holds it for
 //! [`COPY_DURATION`], built directly on [`rune_kit::CopyButtonState`] (zero duplicated timer
-//! machine). Hover arrives at once and leaves on the kit's short ease, as every control does.
+//! machine). Hover arrives at once and leaves on the kit's short ease, as every control does, and
+//! a press sinks the button on the shared tactile spring ([`crate::motion::tactile_press`]).
 
 use std::rc::Rc;
 
 use rune::{El, LiveRegion, Spring, SpringPair, Transition, Tx, el, icon, row, text};
 pub use rune_kit::CopyButtonState;
 
+use crate::motion;
 use crate::theme::{Paint, Tone};
 
 /// Default confirmation window (seconds on `Tx::clock`).
@@ -27,8 +29,11 @@ const GLYPH_SLOT: f32 = 16.0;
 const COMPACT_H: f32 = 22.0;
 // Still a comfortable pointer target.
 const _: () = assert!(COMPACT_H >= 20.0);
-/// A labelled button's text inset from its trailing edge, and its glyph-to-label gap.
-const LABEL_TRAIL: f32 = 8.0;
+/// A labelled button's text inset from its trailing edge. Its hover fill reaches this far past
+/// the label, so a caller that wants the label (not the fill) to end on a rail bleeds the button
+/// out by it: `.mr(-LABEL_TRAIL)`.
+pub const LABEL_TRAIL: f32 = 8.0;
+/// A labelled button's glyph-to-label gap.
 const LABEL_GAP: f32 = 5.0;
 /// Opacity of a button that can't be pressed now.
 const DISABLED_ALPHA: f32 = 0.45;
@@ -204,8 +209,11 @@ impl<S: 'static> CopyButton<S> {
         let duration = self.duration;
         let announce = self.copied_label;
         let on_copy = self.on_copy;
-        let btn =
-            btn.focusable(true).focus_ring(2.0, 0.0, c.border_focus).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+        let btn = btn
+            .focusable(true)
+            .keyboard_focus_only()
+            .focus_ring(2.0, 0.0, c.border_focus)
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 tx.copy(payload.clone());
                 access(s).trigger_tx(duration, tx);
                 tx.announce(announce.clone(), LiveRegion::Polite);
@@ -213,7 +221,7 @@ impl<S: 'static> CopyButton<S> {
                     cb(s, tx);
                 }
             });
-        k.interactive(btn)
+        k.interactive(motion::tactile_press(btn, p))
     }
 }
 

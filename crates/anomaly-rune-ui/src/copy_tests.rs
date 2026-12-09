@@ -103,3 +103,22 @@ fn builds_under_reduce_motion() {
         let _ = button(&copied).compact().show_label(true).build(p);
     }
 }
+
+#[test]
+fn a_press_sinks_the_button_on_the_pop_springs() {
+    let state = CopyButtonState::new();
+    let p = Paint::new(true, DensityProfile::Utility, 2.0);
+    let pop = (crate::motion::POP_PRESS.enter.into(), crate::motion::POP_PRESS.exit.into());
+    assert_eq!(button(&state).build(p).press_motion_curves(), Some(pop));
+    assert_eq!(button(&state).show_label(true).build(p).press_motion_curves(), Some(pop));
+    let disabled = button(&state).disabled(true).build(p);
+    assert_eq!(disabled.press_motion_curves(), None, "nothing to press");
+}
+
+#[test]
+fn the_label_trail_is_the_labelled_geometry_callers_bleed_by() {
+    for profile in DensityProfile::ALL {
+        let g = CopyGeometry::new(profile.metrics().row_h_compact, false, true);
+        assert_eq!(g.trail, LABEL_TRAIL, "{profile:?}");
+    }
+}

@@ -306,11 +306,12 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     // Popovers close on Escape wherever focus is, as menus and modals do.
     k.popover_escape = true;
     // One motion grammar (see `crate::motion`): controls and overlays on SWIFT, folds on
-    // DISCLOSURE, hover arriving at once and leaving on a short ease-out.
+    // DISCLOSURE, hover arriving at once and leaving on a short ease-out, presses on POP_PRESS.
     k.motion.control = motion::SWIFT.enter;
     k.motion.overlay = motion::SWIFT.enter;
     k.motion.disclosure = motion::DISCLOSURE.enter;
     k.motion = k.motion.hover_motion(Anim::INSTANT, Curve::tween(0.10, Easing::EASE_OUT));
+    k.motion = k.motion.press_motion(motion::POP_PRESS.enter, motion::POP_PRESS.exit);
     k
 }
 
@@ -326,12 +327,17 @@ pub enum Tone {
     Danger,
 }
 
-/// Row descriptions and secondary copy (12/440/16).
-const DESCRIPTION: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0);
-/// A user-content title and a headline number (18/600/24).
-const DISPLAY: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0);
-/// A document's title leading its own column (22/600/28, tracked in).
-const HEADLINE: TextStyle = TextStyle::new(22.0, 600.0).lh(28.0).tracking(-0.3);
+// Optical tracking, in points: large type locks up tight, 13 pt reads set, 12 pt as drawn, and
+// 11 pt micro labels open a touch so their counters don't clog.
+/// Row descriptions and secondary copy (12/440/16, as drawn).
+const DESCRIPTION: TextStyle = TextStyle::new(12.0, 440.0).lh(16.0).tracking(0.0);
+/// A user-content title and a headline number (18/600/24, tracked in).
+const DISPLAY: TextStyle = TextStyle::new(18.0, 600.0).lh(24.0).tracking(-0.22);
+/// A document's title leading its own column (22/600/28, tracked in tightest).
+const HEADLINE: TextStyle = TextStyle::new(22.0, 600.0).lh(28.0).tracking(-0.35);
+/// Tracking for 13 pt interface text, and for 11 pt micro labels.
+const UI_TRACKING: f32 = -0.04;
+const MICRO_TRACKING: f32 = 0.04;
 /// A section label's line: the label's own height, so its card sits `label_gap` under it.
 pub const SECTION_LABEL_LINE: f32 = 16.0;
 
@@ -385,33 +391,33 @@ impl Paint {
         self.k.dark
     }
 
-    /// Pane title and modal title (14/500/21).
+    /// Pane title and modal title (14/500/21, tracked in).
     pub fn title(self) -> TextStyle {
-        self.k.ty.body_medium
+        self.k.ty.body_medium.tracking(-0.10)
     }
     /// Section label above a card, and a row's value (13/530/16).
     pub fn label(self) -> TextStyle {
-        self.k.ty.ui_medium.lh(SECTION_LABEL_LINE)
+        self.k.ty.ui_medium.lh(SECTION_LABEL_LINE).tracking(UI_TRACKING)
     }
     /// Row title, sidebar item and a pressable row (13/440/20).
     pub fn row_title(self) -> TextStyle {
-        self.k.ty.ui
+        self.k.ty.ui.tracking(UI_TRACKING)
     }
     /// Button label, a tile's number, the recorder's prompt (13/530/20).
     pub fn strong(self) -> TextStyle {
-        self.k.ty.ui_medium
+        self.k.ty.ui_medium.tracking(UI_TRACKING)
     }
     /// Row description, note and empty row (12/440/16).
     pub fn description(self) -> TextStyle {
         DESCRIPTION
     }
-    /// Label accessory, sidebar foot and captions (11/440/12).
+    /// Label accessory, sidebar foot and captions (11/440/12, opened a touch).
     pub fn meta(self) -> TextStyle {
-        self.k.ty.small
+        self.k.ty.small.tracking(MICRO_TRACKING)
     }
-    /// A count or an initial in a chip (11/530/12).
+    /// A count or an initial in a chip (11/530/12, opened a touch).
     pub fn tag(self) -> TextStyle {
-        self.k.ty.small_medium
+        self.k.ty.small_medium.tracking(MICRO_TRACKING)
     }
     pub fn display(self) -> TextStyle {
         DISPLAY
