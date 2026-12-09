@@ -23,7 +23,7 @@ pub use sidebar::TRAFFIC_LIGHTS_END;
 
 use rune::{El, Icon, LiveRegion, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::ShortcutRecorderState;
-use rune_kit::Switch;
+use rune_kit::{State, Switch};
 
 use crate::shortcut_recorder::problem;
 use crate::surface::{self, SurfaceLevel};
@@ -48,6 +48,7 @@ pub struct SettingsRow {
     line: Option<(String, Tone)>,
     controls: Vec<El>,
     kind: RowKind,
+    disabled: bool,
     highlighted: bool,
 }
 
@@ -61,6 +62,7 @@ impl SettingsRow {
             line: None,
             controls: Vec::new(),
             kind: RowKind::Static,
+            disabled: false,
             highlighted: false,
         }
     }
@@ -100,6 +102,13 @@ impl SettingsRow {
             Some(msg) => self.problem(msg),
             None => self.description(description),
         }
+    }
+
+    /// Disables an atomic switch or pressable row (dims title/icon, disables the switch, and
+    /// suppresses hover/press/focus interaction).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
 
     /// Briefly washes the row in a subtle accent tint (for inline Settings search jump-to-row).
@@ -160,7 +169,8 @@ impl SettingsRow {
         let use_stack = stacked && !atomic && !self.controls.is_empty();
         let title_key = format!("{}-title", self.key);
 
-        let mut title = text(self.title.clone()).key(title_key.clone()).font(p.row_title()).color(p.text());
+        let title_ink = if self.disabled { p.muted() } else { p.text() };
+        let mut title = text(self.title.clone()).key(title_key.clone()).font(p.row_title()).color(title_ink);
         if atomic {
             title = title.a11y_hidden();
         }
@@ -195,7 +205,8 @@ impl SettingsRow {
                 } else {
                     lead = lead.w(COPY_MIN_WIDTH + m.icon_lead).min_w(COPY_MIN_WIDTH + m.icon_lead).grow(1.0);
                 }
-                let glyph = icon(glyph, m.icon).key("icon").color(p.k.c.icon_base).a11y_hidden();
+                let icon_ink = if self.disabled { p.k.c.icon_faint } else { p.k.c.icon_base };
+                let glyph = icon(glyph, m.icon).key("icon").color(icon_ink).a11y_hidden();
                 // Level with the title's words: beside a lone title, on the title's line above a
                 // description, never between the two.
                 if described {
@@ -209,7 +220,11 @@ impl SettingsRow {
         let mut controls = self.controls;
         match &self.kind {
             RowKind::Switch { on, .. } => {
-                controls.push(Switch::new(*on).build(p.k).key("switch").focusable(false).a11y_hidden());
+                let mut sw = Switch::new(*on);
+                if self.disabled {
+                    sw = sw.state(State::Disabled);
+                }
+                controls.push(sw.build(p.k).key("switch").focusable(false).a11y_hidden());
             }
             RowKind::Press { chevron: true, .. } => {
                 controls.push(icon(p.k.glyph.caret_right, 16.0).key("chevron").color(p.k.c.icon_faint).a11y_hidden());
@@ -261,24 +276,29 @@ impl SettingsRow {
                 }
             }
             RowKind::Switch { on, handler } => {
-                built = p.k.interactive(built)
-                    .role("switch")
-                    .label(self.title)
-                    .checked(on)
-                    .focusable(true)
-                    .focus_ring(2.0, -2.0, p.k.c.border_focus)
-                    .on_press(handler);
+                built = built.role("switch").label(self.title).checked(on);
+                if self.disabled {
+                    built = built.disabled(true);
+                } else {
+                    built = p.k.interactive(built)
+                        .focusable(true)
+                        .focus_ring(2.0, -2.0, p.k.c.border_focus)
+                        .on_press(handler);
+                }
                 if let Some(said) = said {
                     built = built.description(said);
                 }
             }
             RowKind::Press { role, handler, .. } => {
-                built = p.k.interactive(built)
-                    .role(role)
-                    .label(self.title)
-                    .focusable(true)
-                    .focus_ring(2.0, -2.0, p.k.c.border_focus)
-                    .on_press(handler);
+                built = built.role(role).label(self.title);
+                if self.disabled {
+                    built = built.disabled(true);
+                } else {
+                    built = p.k.interactive(built)
+                        .focusable(true)
+                        .focus_ring(2.0, -2.0, p.k.c.border_focus)
+                        .on_press(handler);
+                }
                 if let Some(said) = said {
                     built = built.description(said);
                 }
@@ -411,3 +431,7 @@ pub fn caption(p: Paint, copy: impl Into<String>) -> El {
 pub fn page(p: Paint, key: impl Into<String>, sections: impl IntoIterator<Item = El>) -> El {
     col().key(key).gap(p.m.section_gap).transition(Transition::none()).children(sections)
 }
+
+#[cfg(test)]
+#[path = "settings_tests.rs"]
+mod tests;
