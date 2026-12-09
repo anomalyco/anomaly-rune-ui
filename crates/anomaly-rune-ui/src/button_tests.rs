@@ -19,11 +19,17 @@ fn gate(what: &str, fg: Color, bg: Color, (min_wcag, min_phi): (f32, f32)) {
     assert!(phi.abs() >= min_phi, "{what}: |Φ| {:.1} < {min_phi}", phi.abs());
 }
 
-/// The grounds a button sits on: a card, the window, and a modal's glass over the card.
-fn grounds(p: Paint) -> [(&'static str, Color); 3] {
+/// The grounds a button sits on: a lifted card, the panel, the window, and a modal's glass over
+/// the panel.
+fn grounds(p: Paint) -> [(&'static str, Color); 4] {
     let c = &p.k.c;
     let glass = SurfaceLevel::Overlay.fill(p);
-    [("card", c.bg_base), ("window", c.bg_deep), ("overlay", mix_srgb(c.bg_base, glass.alpha(1.0), glass.a))]
+    [
+        ("card", SurfaceLevel::Card.fill(p)),
+        ("panel", c.bg_base),
+        ("window", c.bg_deep),
+        ("overlay", mix_srgb(c.bg_base, glass.alpha(1.0), glass.a)),
+    ]
 }
 
 fn floor(tone: ButtonTone) -> (f32, f32) {

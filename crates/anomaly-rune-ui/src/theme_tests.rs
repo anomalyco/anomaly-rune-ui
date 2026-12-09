@@ -208,7 +208,8 @@ fn stevens_contrast_knows_polarity() {
 fn neutral_inks_clear_both_gates_on_every_ground_they_sit_on() {
     for dark in [false, true] {
         let c = kit(dark, DensityProfile::Utility).c;
-        for (ground, bg) in [("card", c.bg_base), ("window", c.bg_deep)] {
+        let card = crate::surface::SurfaceLevel::Card.fill(Paint::new(dark, DensityProfile::Utility, 2.0));
+        for (ground, bg) in [("card", card), ("panel", c.bg_base), ("window", c.bg_deep)] {
             gate(&format!("dark {dark} text on {ground}"), c.text_base, bg, BODY);
             gate(&format!("dark {dark} muted on {ground}"), c.text_muted, bg, QUIET);
             gate(&format!("dark {dark} faint on {ground}"), c.text_faint, bg, FAINT);
@@ -308,10 +309,11 @@ fn the_accent_is_calm_and_its_marks_still_read() {
         let drift = (hue(c.bg_accent) - hue(c.info.icon)).abs();
         assert!(drift <= 12.0, "dark {dark}: accent and info hues {drift:.1}° apart");
         // An on switch is a graphic (WCAG 1.4.11): track on the card, knob on the track.
-        let track = wcag(c.bg_accent, c.bg_base);
+        let card = crate::surface::SurfaceLevel::Card.fill(Paint::new(dark, DensityProfile::Utility, 2.0));
+        let track = wcag(c.bg_accent, card).min(wcag(c.bg_accent, c.bg_base));
         let knob = wcag(c.knob_on, c.bg_accent);
         assert!(track >= 3.0 && knob >= 3.0, "dark {dark}: track {track:.2}:1, knob {knob:.2}:1");
-        for (ground, bg) in [("card", c.bg_base), ("window", c.bg_deep)] {
+        for (ground, bg) in [("card", card), ("panel", c.bg_base), ("window", c.bg_deep)] {
             let ring = wcag(c.border_focus, bg);
             assert!(ring >= 3.0, "dark {dark}: focus ring on {ground} {ring:.2}:1");
             gate(&format!("dark {dark} accent ink on {ground}"), c.text_accent, bg, QUIET);

@@ -437,8 +437,12 @@ fn appearance_controls_change_state_live() {
         assert!(rt.find(key).is_some(), "{key}");
     }
     let before = rt.state.controls.clone();
+    rt.click("control-switch-title");
+    assert_eq!(rt.state.controls.switch, before.switch, "the switch row's title is inert");
     rt.click("control-switch");
-    assert_ne!(rt.state.controls.switch, before.switch, "the switch row flips");
+    assert_eq!(rt.state.controls.switch, before.switch, "so is the row around the switch");
+    rt.click("control-switch/switch");
+    assert_ne!(rt.state.controls.switch, before.switch, "the switch itself flips");
     rt.click("control-checkbox");
     assert_ne!(rt.state.controls.checked, before.checked, "the checkbox flips");
 }

@@ -9,8 +9,9 @@
 //!   notice only when you look for it, never a glowing edge. In light mode the rim is a faint
 //!   ink that deepens toward the bottom, so the shape sits on the page instead of floating on a
 //!   uniform line.
-//! - **Shadows that grow with height**: a tight contact line for every level, then a key and an
-//!   ambient fall as a surface rises toward the pointer.
+//!   A card is the exception: a softly lifted capsule fill under a whisper rim, nearly flat.
+//! - **Shadows that grow with height**: none for a card, a tight contact line for the panel,
+//!   then a key and an ambient fall as a surface rises toward the pointer.
 //! - **Frosted glass for what floats** ([`SurfaceLevel::Floating`] and [`SurfaceLevel::Overlay`]):
 //!   the window behind is blurred ([`El::backdrop_blur`]) under a dense, nearly opaque tint, so
 //!   the colour of what sits underneath breathes through while the words on the glass keep their
@@ -46,7 +47,8 @@ pub enum SurfaceLevel {
 impl SurfaceLevel {
     pub const ALL: [SurfaceLevel; 4] = [Self::Panel, Self::Card, Self::Floating, Self::Overlay];
 
-    /// The level's own ground: the page's surface for the panel and cards. Floating and
+    /// The level's own ground: the page's surface for the panel, and a capsule a soft step off
+    /// it for a card (a lifted charcoal in dark, a pale tray on the white page in light). Floating and
     /// overlay surfaces are frosted glass: a dense translucent tint over the blurred window
     /// ([`Self::backdrop_blur`]), a raised grey in dark and paper in light, denser for an
     /// overlay that holds a whole task (a modal, the palette) than for a list near the pointer.
@@ -58,7 +60,9 @@ impl SurfaceLevel {
             (Self::Overlay, true) => srgb(0x1d_1d_1f).alpha(GLASS_OVERLAY.0),
             (Self::Floating, false) => Color::WHITE.alpha(GLASS_FLOATING.1),
             (Self::Overlay, false) => Color::WHITE.alpha(GLASS_OVERLAY.1),
-            (Self::Panel | Self::Card, _) => p.k.c.bg_base,
+            (Self::Card, true) => srgb(0x1b_1b_1d),
+            (Self::Card, false) => srgb(0xf7_f7_f8),
+            (Self::Panel, _) => p.k.c.bg_base,
         }
     }
 
@@ -74,19 +78,20 @@ impl SurfaceLevel {
         }
     }
 
-    /// The rim's `(top, bottom)` colours: a touch brighter where the light lands.
+    /// The rim's `(top, bottom)` colours: a touch brighter where the light lands. A card's rim
+    /// is a whisper, nearly flat: its lifted fill already sets it off the page.
     pub fn rim(self, p: Paint) -> (Color, Color) {
         let (top, bottom) = if p.dark() {
             match self {
                 Self::Panel => (0.11, 0.08),
-                Self::Card => (0.09, 0.07),
+                Self::Card => (0.075, 0.065),
                 Self::Floating => (0.14, 0.09),
                 Self::Overlay => (0.15, 0.10),
             }
         } else {
             match self {
                 Self::Panel => (0.07, 0.10),
-                Self::Card => (0.06, 0.09),
+                Self::Card => (0.08, 0.08),
                 Self::Floating => (0.07, 0.12),
                 Self::Overlay => (0.08, 0.13),
             }
@@ -99,15 +104,15 @@ impl SurfaceLevel {
     }
 
     /// The level's drop shadows as `(y, blur, black alpha)`, farthest first: an ambient fall, a
-    /// key shadow and a contact line, fewer for the low levels.
+    /// key shadow and a contact line, fewer for the low levels. A card casts none: its lifted
+    /// fill and hairline rim sit on the page cleanly, with no dark fringe around the capsule.
     pub fn drops(self, p: Paint) -> &'static [(f32, f32, f32)] {
         match (self, p.dark()) {
             (Self::Panel, true) => &[(2.0, 4.0, 0.30), (1.0, 2.0, 0.30)],
-            (Self::Card, true) => &[(2.0, 4.0, 0.24), (1.0, 2.0, 0.30)],
+            (Self::Card, _) => &[],
             (Self::Floating, true) => &[(12.0, 28.0, 0.48), (4.0, 10.0, 0.36), (1.0, 2.0, 0.42)],
             (Self::Overlay, true) => &[(24.0, 60.0, 0.56), (8.0, 20.0, 0.38), (1.0, 2.0, 0.42)],
             (Self::Panel, false) => &[(2.0, 4.0, 0.04), (1.0, 2.0, 0.06)],
-            (Self::Card, false) => &[(2.0, 4.0, 0.04), (1.0, 2.0, 0.06)],
             (Self::Floating, false) => &[(12.0, 28.0, 0.12), (4.0, 10.0, 0.08), (1.0, 2.0, 0.06)],
             (Self::Overlay, false) => &[(24.0, 60.0, 0.14), (8.0, 20.0, 0.10), (1.0, 2.0, 0.06)],
         }

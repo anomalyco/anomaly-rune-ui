@@ -21,7 +21,7 @@ pub use sidebar::SIDEBAR_SPRING;
 pub use sidebar::SidebarState;
 pub use sidebar::TRAFFIC_LIGHTS_END;
 
-use rune::{El, Icon, LiveRegion, Transition, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Color, El, Icon, LiveRegion, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::ShortcutRecorderState;
 use rune_kit::{State, Switch};
 
@@ -33,9 +33,13 @@ use crate::theme::{Paint, SECTION_LABEL_LINE, Tone};
 /// squeezing the description to a word per line.
 const COPY_MIN_WIDTH: f32 = 120.0;
 
+/// Wires a row's toggle onto its [`Switch`] once the row is built (the row's state type is
+/// known only where the handler is given).
+type AttachSwitch = Box<dyn FnOnce(Switch) -> Switch>;
+
 enum RowKind {
     Static,
-    Switch { on: bool, handler: TxHandler },
+    Switch { on: bool, attach: AttachSwitch },
     Press { role: &'static str, chevron: bool, handler: TxHandler },
 }
 
@@ -123,8 +127,10 @@ impl SettingsRow {
         self
     }
 
-    /// Makes the entire row an accessible switch (`role="switch"`, hover/press feedback, focus
-    /// ring) and calls `on_toggle` with the toggled `bool` value.
+    /// Ends the row with an accessible switch, named by the row's title and described by its
+    /// line, that calls `on_toggle` with the toggled `bool` value. Only the switch itself takes
+    /// the pointer and focus: the row's words and empty space stay inert, so a stray click on the
+    /// copy never flips a setting.
     pub fn switch<S: 'static>(self, on: bool, on_toggle: impl Fn(&mut S, bool) + 'static) -> Self {
         self.switch_tx(on, move |s, next, _| on_toggle(s, next))
     }
@@ -132,7 +138,9 @@ impl SettingsRow {
     /// [`Self::switch`] with [`Tx`].
     pub fn switch_tx<S: 'static>(mut self, on: bool, on_toggle: impl Fn(&mut S, bool, &mut Tx) + 'static) -> Self {
         let next = !on;
-        self.kind = RowKind::Switch { on, handler: TxHandler::new(move |s: &mut S, tx: &mut Tx| on_toggle(s, next, tx)) };
+        let attach: AttachSwitch =
+            Box::new(move |switch| switch.on_toggle_tx(move |s: &mut S, tx: &mut Tx| on_toggle(s, next, tx)));
+        self.kind = RowKind::Switch { on, attach };
         self
     }
 
@@ -162,16 +170,18 @@ impl SettingsRow {
     pub fn build(self, p: Paint) -> El {
         let m = p.m;
         let described = self.line.is_some();
-        let atomic = !matches!(self.kind, RowKind::Static);
+        let atomic = matches!(self.kind, RowKind::Press { .. });
+        let is_switch = matches!(self.kind, RowKind::Switch { .. });
         let stacked = p.layout.stacked_rows;
-        // Keep atomic switch/link rows horizontal even at <520pt (a switch or chevron never
-        // needs its own line); stack container rows whose controls would otherwise cramp copy.
-        let use_stack = stacked && !atomic && !self.controls.is_empty();
+        // Keep switch and link rows horizontal even at <520pt (a switch or chevron never needs
+        // its own line); stack container rows whose controls would otherwise cramp copy.
+        let use_stack = stacked && !atomic && !is_switch && !self.controls.is_empty();
         let title_key = format!("{}-title", self.key);
 
         let title_ink = if self.disabled { p.muted() } else { p.text() };
         let mut title = text(self.title.clone()).key(title_key.clone()).font(p.row_title()).color(title_ink);
-        if atomic {
+        // A whole-row button or link, or a switch, speaks the title as its own name.
+        if atomic || is_switch {
             title = title.a11y_hidden();
         }
         let title_line = match self.tag {
@@ -181,7 +191,7 @@ impl SettingsRow {
         let said = self.line.as_ref().map(|(copy, _)| copy.clone());
         let line_el = self.line.map(|(copy, tone)| {
             let mut line = text(copy).key("line").font(p.description()).color(p.tone(tone)).wrap();
-            if atomic {
+            if atomic || is_switch {
                 line = line.a11y_hidden();
             } else if tone == Tone::Danger {
                 line = line.live_region(LiveRegion::Polite);
@@ -218,19 +228,29 @@ impl SettingsRow {
         };
 
         let mut controls = self.controls;
-        match &self.kind {
-            RowKind::Switch { on, .. } => {
-                let mut sw = Switch::new(*on);
+        let kind = match self.kind {
+            RowKind::Switch { on, attach } => {
+                let mut sw = Switch::new(on).label(self.title.clone()).hide_label();
                 if self.disabled {
                     sw = sw.state(State::Disabled);
+                } else {
+                    sw = attach(sw);
                 }
-                controls.push(sw.build(p.k).key("switch").focusable(false).a11y_hidden());
+                let mut switch = sw.build(p.k).key("switch");
+                if let Some(said) = said.clone() {
+                    switch = switch.description(said);
+                }
+                controls.push(switch);
+                None
             }
-            RowKind::Press { chevron: true, .. } => {
-                controls.push(icon(p.k.glyph.caret_right, 16.0).key("chevron").color(p.k.c.icon_faint).a11y_hidden());
+            RowKind::Press { role, chevron, handler } => {
+                if chevron {
+                    controls.push(icon(p.k.glyph.caret_right, 16.0).key("chevron").color(p.k.c.icon_faint).a11y_hidden());
+                }
+                Some((role, handler))
             }
-            _ => {}
-        }
+            RowKind::Static => None,
+        };
 
         let trailing = match controls.len() {
             0 => None,
@@ -268,28 +288,16 @@ impl SettingsRow {
             built = built.fill(p.k.c.bg_accent.alpha(0.12));
         }
 
-        match self.kind {
-            RowKind::Static => {
+        match kind {
+            // A switch row is inert around its switch, which carries the name and description.
+            None if is_switch => {}
+            None => {
                 built = built.role("group").labelled_by(title_key);
                 if let Some(said) = said {
                     built = built.description(said);
                 }
             }
-            RowKind::Switch { on, handler } => {
-                built = built.role("switch").label(self.title).checked(on);
-                if self.disabled {
-                    built = built.disabled(true);
-                } else {
-                    built = p.k.interactive(built)
-                        .focusable(true)
-                        .focus_ring(2.0, -2.0, p.k.c.border_focus)
-                        .on_press(handler);
-                }
-                if let Some(said) = said {
-                    built = built.description(said);
-                }
-            }
-            RowKind::Press { role, handler, .. } => {
+            Some((role, handler)) => {
                 built = built.role(role).label(self.title);
                 if self.disabled {
                     built = built.disabled(true);
@@ -308,8 +316,18 @@ impl SettingsRow {
     }
 }
 
-/// A raised card of rows with hairline separators between them. The card has no padding: rows
-/// reach its edges and take its corners, so a row's fill is full-bleed.
+/// A hairline between a card's rows, running edge to edge across the card to meet its rim.
+/// [`SettingsCard`] and [`SettingsDisclosure`] share it, so every divider in a card matches.
+pub(crate) fn card_divider(p: Paint, key: String) -> El {
+    let ink = if p.dark() { Color::WHITE.alpha(DIVIDER_ALPHA) } else { Color::BLACK.alpha(DIVIDER_ALPHA) };
+    el().key(key).h(p.hair).mx(0.0).fill(ink).a11y_hidden()
+}
+
+/// A divider's ink over the card: a whisper of white in dark, of black in light.
+const DIVIDER_ALPHA: f32 = 0.06;
+
+/// A lifted capsule of rows with edge-to-edge hairlines between them. The card has no padding:
+/// rows reach its edges and take its corners, so a row's fill is full-bleed.
 pub struct SettingsCard {
     key: String,
     rows: Vec<El>,
@@ -336,9 +354,7 @@ impl SettingsCard {
         let mut card = surface::apply(col().key(self.key), p, SurfaceLevel::Card, radius);
         for (index, row) in self.rows.into_iter().enumerate() {
             if index > 0 {
-                card = card.child(
-                    el().key(format!("sep{index}")).h(p.hair).mx(p.m.row_px).fill(p.k.c.border_muted).a11y_hidden(),
-                );
+                card = card.child(card_divider(p, format!("sep{index}")));
             }
             let top = if index == 0 { radius } else { 0.0 };
             let bottom = if index == last { radius } else { 0.0 };

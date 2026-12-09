@@ -31,7 +31,12 @@ fn every_level_is_lit_from_above_in_both_appearances() {
             let (top, bottom) = level.rim(p);
             let ground = ground(level, p);
             let (t, b) = (seen(top, ground), seen(bottom, ground));
-            assert!(t > b, "{level:?} dark={}: top {t} should read brighter than bottom {b}", p.dark());
+            // A card's whisper rim may run flat; it is never lit from below.
+            if level == SurfaceLevel::Card {
+                assert!(t >= b, "{level:?} dark={}: top {t} never darker than bottom {b}", p.dark());
+            } else {
+                assert!(t > b, "{level:?} dark={}: top {t} should read brighter than bottom {b}", p.dark());
+            }
         }
     }
 }
@@ -64,9 +69,36 @@ fn dark_rims_stay_understated_and_firm_up_only_a_little_with_height() {
 fn floating_and_overlay_rise_off_the_page_in_dark() {
     let [dark, light] = paints();
     for level in [SurfaceLevel::Floating, SurfaceLevel::Overlay] {
-        assert!(lightness(ground(level, dark)) > lightness(SurfaceLevel::Card.fill(dark)), "{level:?}");
+        assert!(lightness(ground(level, dark)) > lightness(SurfaceLevel::Panel.fill(dark)), "{level:?}");
         // In light the glass is paper: only its rim and shadow say how high it sits.
-        assert!(lightness(ground(level, light)) >= lightness(SurfaceLevel::Card.fill(light)) - 0.01, "{level:?}");
+        assert!(lightness(ground(level, light)) >= lightness(SurfaceLevel::Panel.fill(light)) - 0.01, "{level:?}");
+    }
+}
+
+#[test]
+fn a_card_sits_gently_lifted_off_the_panel_in_both_appearances() {
+    let [dark, light] = paints();
+    assert_eq!(SurfaceLevel::Card.fill(dark).hex(), "#1b1b1dff");
+    assert_eq!(SurfaceLevel::Card.fill(light).hex(), "#f7f7f8ff");
+    // In dark the capsule lifts toward the light; in light it is a pale tray on the white page.
+    let (card, panel) = (SurfaceLevel::Card.fill(dark), SurfaceLevel::Panel.fill(dark));
+    assert!(lightness(card) > lightness(panel), "dark card {card:?} over panel {panel:?}");
+    let (card, panel) = (SurfaceLevel::Card.fill(light), SurfaceLevel::Panel.fill(light));
+    assert!(lightness(card) < lightness(panel), "light card {card:?} on panel {panel:?}");
+    for p in paints() {
+        let (card, panel) = (SurfaceLevel::Card.fill(p), SurfaceLevel::Panel.fill(p));
+        // A soft step the eye finds, never a slab: well under the overlay's lift.
+        let lift = crate::color::delta_e(card, panel);
+        assert!((0.005..0.03).contains(&lift), "dark {}: a card stands {lift:.3} off the panel", p.dark());
+        // No drop shadow fringes the capsule, and its whisper rim stays a hair.
+        assert!(SurfaceLevel::Card.drops(p).is_empty(), "dark {}: a card casts no shadow", p.dark());
+        let (top, bottom) = SurfaceLevel::Card.rim(p);
+        assert!(top.a <= 0.08 && bottom.a <= 0.08, "dark {}: rim {} / {}", p.dark(), top.a, bottom.a);
+        // The overlay still sits above the panel: a longer fall and a firmer rim (in light its
+        // paper matches the page, so only those say how high it sits).
+        let reach = |level: SurfaceLevel| level.drops(p).iter().map(|d| d.0 + d.1).fold(0.0, f32::max);
+        assert!(reach(SurfaceLevel::Overlay) > reach(SurfaceLevel::Panel), "dark {}", p.dark());
+        assert!(SurfaceLevel::Overlay.rim(p).1.a > SurfaceLevel::Card.rim(p).1.a, "dark {}", p.dark());
     }
 }
 

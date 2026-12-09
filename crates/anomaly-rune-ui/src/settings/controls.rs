@@ -5,10 +5,11 @@
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
-use rune::{Anim, El, Icon, Spring, SpringPair, Transition, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Anim, El, Icon, Spring, SpringPair, Transition, Tx, TxHandler, col, icon, row, text};
 use rune_headless::Disclosure;
 use rune_kit::{Placement, Select, SelectAppearance};
 
+use super::card_divider;
 use crate::motion;
 use crate::theme::Paint;
 
@@ -229,13 +230,7 @@ impl SettingsDisclosure {
             .content_with(move || {
                 let mut inner = col().w_full();
                 for (index, row) in rows.into_iter().enumerate() {
-                    inner = inner.child(
-                        el().key(format!("dsep{index}"))
-                            .h(p.hair)
-                            .mx(m.row_px)
-                            .fill(c.border_muted)
-                            .a11y_hidden(),
-                    );
+                    inner = inner.child(card_divider(p, format!("dsep{index}")));
                     inner = inner.child(row);
                 }
                 inner
