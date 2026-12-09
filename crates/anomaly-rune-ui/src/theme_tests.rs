@@ -244,3 +244,44 @@ fn the_kit_carries_the_status_palette() {
         assert_eq!((c.info.bg, c.info.border), (info.bg, info.border));
     }
 }
+
+fn hue(c: Color) -> f32 {
+    let [_, a, b, _] = c.to_oklab();
+    b.atan2(a).to_degrees()
+}
+
+#[test]
+fn the_accent_is_calm_and_its_marks_still_read() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        let accent = Accent::for_appearance(dark);
+        assert_eq!((c.bg_accent, c.border_focus), (accent.fill, accent.focus));
+        assert_eq!((c.text_accent, c.icon_accent), (accent.ink, accent.ink));
+        // OpenCode's indigo carries C ≈ 0.23; the track stays a colour, never a glow.
+        let calm = chroma(c.bg_accent);
+        assert!(calm <= 0.15, "dark {dark}: accent chroma {calm:.3}");
+        // One hue family with the info role, so a live dot and an on switch agree.
+        let drift = (hue(c.bg_accent) - hue(c.info.icon)).abs();
+        assert!(drift <= 12.0, "dark {dark}: accent and info hues {drift:.1}° apart");
+        // An on switch is a graphic (WCAG 1.4.11): track on the card, knob on the track.
+        let track = wcag(c.bg_accent, c.bg_base);
+        let knob = wcag(c.knob_on, c.bg_accent);
+        assert!(track >= 3.0 && knob >= 3.0, "dark {dark}: track {track:.2}:1, knob {knob:.2}:1");
+        for (ground, bg) in [("card", c.bg_base), ("window", c.bg_deep)] {
+            let ring = wcag(c.border_focus, bg);
+            assert!(ring >= 3.0, "dark {dark}: focus ring on {ground} {ring:.2}:1");
+            gate(&format!("dark {dark} accent ink on {ground}"), c.text_accent, bg, QUIET);
+        }
+    }
+}
+
+#[test]
+fn a_danger_button_reads_on_its_neutral_fill() {
+    for dark in [false, true] {
+        let c = kit(dark, DensityProfile::Utility).c;
+        let fill = rune_kit::over(c.bg_button_neutral, c.bg_base);
+        gate(&format!("dark {dark} danger button label"), c.danger.fg, fill, QUIET);
+        // A destructive label stays a word in the status family, not a neon block.
+        assert!(chroma(c.danger.fg) <= 0.16, "dark {dark}: danger ink chroma {:.3}", chroma(c.danger.fg));
+    }
+}

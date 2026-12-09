@@ -409,6 +409,18 @@ pub fn held_keys(keys: &[String], down: bool) -> Vec<Held> {
 /// The words a recorder shows while it listens with nothing held, and in an empty slot.
 const PROMPT: &str = "Press shortcut…";
 const EMPTY: &str = "Record shortcut";
+/// What an empty field says on its left, where a chord's keys would rest.
+const UNSET: &str = "Not set";
+
+/// The quiet words at the far end of an idle field, saying what a click does. A listening
+/// field shows Escape's keycap there instead.
+fn field_hint(phase: &RecorderPhase) -> Option<&'static str> {
+    match phase {
+        RecorderPhase::Idle { keys } if keys.is_empty() => Some("Click to record"),
+        RecorderPhase::Idle { .. } => Some("Click to change"),
+        _ => None,
+    }
+}
 
 /// The listening mark: a breathing accent dot, or a still danger dot on a refusal. It keeps one
 /// key and one place, so a refusal and the next try only change its colour.
@@ -485,8 +497,9 @@ fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
     }
 }
 
-/// The field is one long well: its keys rest in it as in a tray, concentric with its corners,
-/// and its hint sits at the far end.
+/// The field is one long well: its keys rest at its start as in a tray, concentric with its
+/// corners, and a quiet hint (or Escape's keycap while listening) balances them at the far end.
+/// Every phase keeps the well's height, so nothing moves when it starts or stops listening.
 fn field_face(p: Paint, phase: &RecorderPhase, size: KeySize, width: f32) -> El {
     let k = p.k;
     let keys = shown_keys(phase);
@@ -498,13 +511,13 @@ fn field_face(p: Paint, phase: &RecorderPhase, size: KeySize, width: f32) -> El 
             row().key("keys").gap(KEYS.gap).center_y().motion(KEY_UP).children(held_caps(p, size, &keys))
         }
         (None, RecorderPhase::Idle { .. }) => {
-            row().key("keys").child(text(EMPTY).key("empty").font(p.description()).color(p.muted()))
+            row().key("keys").child(text(UNSET).key("empty").font(p.description()).color(p.muted()))
         }
         (None, _) => row().key("keys").child(prompt(p)),
     };
-    let trailing = match phase {
-        RecorderPhase::Idle { .. } => text("Record").key("hint").font(p.meta()).color(p.faint()),
-        _ => Keybind::new(&["esc"]).build(k).key("hint"),
+    let trailing = match field_hint(phase) {
+        Some(hint) => text(hint).key("hint").font(p.description()).color(p.faint()).truncate().shrink().min_w(0.0),
+        None => Keybind::new(&["esc"]).build(k).key("hint"),
     };
     let lead_group = row().key("lead").gap(8.0).center_y().children(marked).child(body);
     let [line, halo] = rings(p, phase);

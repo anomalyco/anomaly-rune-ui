@@ -84,3 +84,13 @@ fn controls_centre_on_the_title_line() {
     assert_eq!((line - ACTION_H) / 2.0 + ACTION_H / 2.0, line / 2.0);
     assert_eq!((line - CLOSE) / 2.0 + CLOSE / 2.0, line / 2.0);
 }
+
+#[test]
+fn collapsed_cards_behind_the_front_show_only_their_shell() {
+    assert_eq!(content_opacity(true, 0), 1.0, "the front card reads");
+    for depth in 1..=3 {
+        assert_eq!(content_opacity(true, depth), 0.0, "depth {depth} would peek sliced");
+    }
+    // A card the stack hides keeps its content hidden even in front.
+    assert_eq!(content_opacity(false, 0), 0.0);
+}

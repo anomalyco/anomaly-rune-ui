@@ -11,61 +11,116 @@ pub fn render(s: &Studio, p: Paint) -> El {
     page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), actions(s, p)])
 }
 
-/// A tile on a surface: its name and token, bottom left.
-fn tile(p: Paint, key: &str, name: &str, token: &str, fill: Color, shadows: &[Shadow]) -> El {
-    let mut tile = col()
+/// One elevation step: a step chip top right, its name and token bottom left.
+fn tile(p: Paint, key: &str, step: u8, name: &str, token: &str, surface: El) -> El {
+    let chip = el()
+        .key("step")
+        .h(18.0)
+        .px(6.0)
+        .center()
+        .radius(9.0)
+        .border(p.hair.max(0.5), p.k.c.border_base)
+        .child(text(format!("Level {step}")).font(p.tabular(p.meta())).color(p.faint()));
+    surface
         .key(key.to_owned())
         .grow(1.0)
         .w(0.0)
-        .h(96.0)
+        .h(104.0)
         .padding(12.0)
-        .gap(2.0)
-        .justify_end()
+        .justify_between()
         .radius(p.m.radii.lg)
         .continuous_corners()
-        .fill(fill)
-        .child(text(name.to_owned()).key("name").font(p.strong()).color(p.text()))
-        .child(text(token.to_owned()).key("token").font(p.mono()).color(p.faint()));
-    for shadow in p.k.shadow_layers(shadows) {
-        tile = tile.box_shadow(shadow);
-    }
-    tile
+        .child(row().key("head").w_full().justify_end().child(chip))
+        .child(
+            col()
+                .key("copy")
+                .gap(2.0)
+                .child(text(name.to_owned()).key("name").font(p.strong()).color(p.text()))
+                .child(text(token.to_owned()).key("token").font(p.mono()).color(p.faint())),
+        )
 }
 
+/// `shadows` from the kit's elevation, then a half-point rim inside the edge in `rim`.
+fn raise(p: Paint, surface: El, shadows: &[Shadow], rim: Color) -> El {
+    let mut surface = surface;
+    for shadow in p.k.shadow_layers(shadows) {
+        surface = surface.box_shadow(shadow);
+    }
+    surface.box_shadow(Shadow { spread: 0.5, color: rim, inset: true, ..Shadow::default() })
+}
+
+/// Four steps up from the window. Each step lifts its surface's tone (in dark), its shadow and
+/// its rim together, so the steps read apart in both appearances; the window itself is drawn
+/// as a dashed outline of the fill it is.
 fn surfaces(p: Paint) -> El {
-    let c = &p.k.c;
-    let e = &p.k.elevation;
+    let k = p.k;
+    let c = &k.c;
+    let e = &k.elevation;
+    // In dark a higher surface is lighter; in light every surface is paper and only its
+    // shadow and rim say how high it sits.
+    let (floating_fill, overlay_fill) = if k.dark { (c.layer_01, c.layer_02) } else { (c.bg_base, c.bg_base) };
+    let rim = |dark: f32, light: f32| if k.dark { k.light(dark) } else { k.dark_a(light) };
+    let window = col().fill(c.bg_deep).border(p.hair.max(0.5), c.border_strong).border_dash(4.0, 3.0);
+    let card = raise(p, col().fill(c.bg_base), &e.raised, rim(0.06, 0.05));
+    let floating = raise(p, col().fill(floating_fill), &e.floating, rim(0.09, 0.07));
+    let overlay = raise(p, col().fill(overlay_fill), &e.overlay, rim(0.13, 0.08))
+        .box_shadow(Shadow { y: 16.0, blur: 40.0, color: k.dark_a(if k.dark { 0.45 } else { 0.10 }), ..Shadow::default() });
+    let overlay = if k.dark {
+        overlay.box_shadow(Shadow { y: 0.5, color: k.light(0.07), inset: true, ..Shadow::default() })
+    } else {
+        overlay
+    };
     let tiles = row()
         .key("tiles")
         .w_full()
         .padding(p.m.row_px)
+        .pb(p.m.row_px + 8.0)
         .gap(12.0)
         .fill(c.bg_deep)
-        .child(tile(p, "tile-window", "Window", "bg_deep", c.bg_deep, &[]))
-        .child(tile(p, "tile-card", "Card", "raised", c.bg_base, &e.raised))
-        .child(tile(p, "tile-floating", "Floating", "floating", c.bg_base, &e.floating))
-        .child(tile(p, "tile-overlay", "Overlay", "overlay", c.surface_raised, &e.overlay));
+        .child(tile(p, "tile-window", 0, "Window", "bg_deep", window))
+        .child(tile(p, "tile-card", 1, "Card", "raised", card))
+        .child(tile(p, "tile-floating", 2, "Floating", "floating", floating))
+        .child(tile(p, "tile-overlay", 3, "Overlay", "overlay", overlay));
     SettingsSection::new("surfaces", "Surfaces").caption("On the window's deepest fill").row(tiles).build(p)
 }
 
 fn borders(p: Paint) -> El {
     let c = &p.k.c;
     let r = p.m.radii;
+    // A swatch sits a step above the card so its corner and hairline both show.
+    let swatch = if p.dark() { c.layer_01 } else { c.layer_02 };
     let radius = |name: &str, value: f32| {
         col()
             .key(format!("radius-{name}"))
-            .gap(6.0)
+            .grow(1.0)
+            .w(0.0)
+            .gap(8.0)
             .items_center()
-            .child(el().key("swatch").size(40.0, 40.0).radius(value).continuous_corners().fill(c.layer_02).border(p.hair, c.border_base))
-            .child(text(format!("{name} {value}")).key("label").font(p.tabular(p.meta())).color(p.muted()))
+            .child(
+                el().key("swatch")
+                    .w_full()
+                    .h(56.0)
+                    .radius(value)
+                    .continuous_corners()
+                    .fill(swatch)
+                    .border(p.hair.max(0.5), c.border_strong),
+            )
+            .child(
+                row()
+                    .key("label")
+                    .gap(4.0)
+                    .center_y()
+                    .child(text(name.to_owned()).font(p.tag()).color(p.text()))
+                    .child(text(format!("{value}")).font(p.tabular(p.meta())).color(p.faint())),
+            )
     };
     let line = |name: &str, color: Color| {
         col()
             .key(format!("border-{name}"))
-            .gap(6.0)
+            .gap(8.0)
             .grow(1.0)
             .w(0.0)
-            .child(el().key("swatch").h(40.0).radius(r.md).continuous_corners().fill(c.bg_base).border(p.hair, color))
+            .child(el().key("swatch").w_full().h(48.0).radius(r.md).continuous_corners().border(1.0, color))
             .child(text(name.to_owned()).key("label").font(p.mono()).color(p.muted()))
     };
     let radii = row()
@@ -73,7 +128,7 @@ fn borders(p: Paint) -> El {
         .w_full()
         .px(p.m.row_px)
         .py(16.0)
-        .gap(16.0)
+        .gap(12.0)
         .child(radius("xs", r.xs))
         .child(radius("sm", r.sm))
         .child(radius("md", r.md))
@@ -95,7 +150,6 @@ fn borders(p: Paint) -> El {
         .row(lines)
         .build(p)
 }
-
 fn typography(p: Paint) -> El {
     let sample = |key: &str, role: &str, style: TextStyle, color: Color, copy: &str| {
         let spec = format!("{role} · {}/{}/{}", style.size, style.weight, style.line_height);

@@ -1,6 +1,7 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
-//! and the one thing to do about it. Every row's status and action sit in two fixed columns on
-//! the right rail, so dots, words and buttons line up down the card.
+//! and the one thing to do about it. A row with something to do puts its status and button in two
+//! fixed columns on the right rail, so dots, words and buttons line up down the card; a granted
+//! row has nothing to do, so its status is the row's value and ends on the rail as values do.
 
 use rune::{El, Icon, Tx, TxHandler, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
@@ -138,12 +139,17 @@ impl PermissionRow {
             }
             button
         });
-        let controls = row()
-            .key("rail")
-            .gap(RAIL_GAP)
-            .center_y()
-            .child(row().key("status-col").w(rail.status).center_y().child(status_chip(p, status)))
-            .child(row().key("action-col").min_w(rail.action).justify_end().center_y().children(button));
+        let chip = status_chip(p, status);
+        let controls = match button {
+            Some(button) => row()
+                .key("rail")
+                .gap(RAIL_GAP)
+                .center_y()
+                .child(row().key("status-col").w(rail.status).center_y().child(chip))
+                .child(row().key("action-col").min_w(rail.action).justify_end().center_y().child(button)),
+            // No empty button-wide slot beside it: the status ends on the right rail.
+            None => row().key("rail").justify_end().center_y().child(chip),
+        };
         SettingsRow::new(self.key, self.title)
             .icon(self.icon)
             .description(self.purpose)

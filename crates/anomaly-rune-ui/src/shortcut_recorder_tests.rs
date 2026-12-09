@@ -178,3 +178,12 @@ fn only_the_control_caret_is_nudged_onto_the_face_centre() {
         }
     }
 }
+
+#[test]
+fn an_idle_field_says_what_a_click_does_and_a_listening_one_shows_escape() {
+    let keys: Vec<String> = ["⌥", "Space"].map(str::to_owned).to_vec();
+    assert_eq!(field_hint(&RecorderPhase::Idle { keys: keys.clone() }), Some("Click to change"));
+    assert_eq!(field_hint(&RecorderPhase::Idle { keys: Vec::new() }), Some("Click to record"));
+    assert_eq!(field_hint(&RecorderPhase::Listening { held: keys.clone() }), None);
+    assert_eq!(field_hint(&RecorderPhase::Refused { keys, message: "taken".to_owned() }), None);
+}

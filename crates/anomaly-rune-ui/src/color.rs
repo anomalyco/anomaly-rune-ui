@@ -112,6 +112,30 @@ impl StatusPalette {
     }
 }
 
+/// The interactive accent: a switch's or checkbox's on track, the focus ring, and accent copy.
+/// OpenCode's electric indigo (`oklch(0.55 0.23 268)`) shouts over a charcoal page, so Anomaly
+/// draws the accent from the info role's hue at about half the chroma: a calm steel blue.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Accent {
+    /// An on track and other filled accent marks (`oklch(0.60 0.12 258)` dark,
+    /// `oklch(0.54 0.14 258)` light), with room for a light knob on it.
+    pub fill: Color,
+    /// The keyboard focus ring: unmistakable on the card and the window in both appearances.
+    pub focus: Color,
+    /// Accent words and line icons: the info role's ink, so a live prompt reads as one family.
+    pub ink: Color,
+}
+
+impl Accent {
+    pub fn for_appearance(dark: bool) -> Self {
+        let info = StatusPalette::for_appearance(dark).info;
+        if dark {
+            Self { fill: srgb(0x5181c7), focus: srgb(0x8fb9f7), ink: info.ink }
+        } else {
+            Self { fill: srgb(0x366dbe), focus: srgb(0x3673cb), ink: info.ink }
+        }
+    }
+}
 /// The content panel's 0.5 pt ring: OpenCode's `alpha-light-16` in dark, `alpha-dark-8` in light.
 pub fn panel_ring(dark: bool) -> Color {
     if dark { Color::WHITE.alpha(0x29 as f32 / 255.0) } else { Color::BLACK.alpha(0x14 as f32 / 255.0) }

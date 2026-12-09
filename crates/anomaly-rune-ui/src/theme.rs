@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use rune::{Color, El, TextStyle, text};
 use rune_kit::{Kit, Radius, StateColors};
 
-use crate::color::{self, StatusPalette};
+use crate::color::{self, Accent, StatusPalette};
 
 pub use crate::color::wcag as contrast;
 pub use crate::layout::ShellLayout;
@@ -346,6 +346,10 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     k.c.warning = status.warning.over(card);
     k.c.danger = status.danger.over(card);
     k.c.info = status.info.over(card);
+    // A calm steel-blue accent for on tracks, focus rings and accent copy (see `Accent`).
+    let accent = Accent::for_appearance(dark);
+    (k.c.bg_accent, k.c.border_focus) = (accent.fill, accent.focus);
+    (k.c.text_accent, k.c.icon_accent) = (accent.ink, accent.ink);
     k.radius = profile.metrics().radii.kit();
     // A segmented control sizes segments to their labels when an equal share would cut one.
     k.segments_fit_labels = true;

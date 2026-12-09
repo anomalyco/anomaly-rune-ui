@@ -462,7 +462,9 @@ fn build_card<S: 'static>(
         .w_full()
         .gap(10.0)
         .items_start()
-        .opacity(if show_content { 1.0 } else { 0.0 })
+        // Cards behind the front one show only their shell; the stack's spring fades their
+        // words back in as it spreads.
+        .opacity(content_opacity(show_content, depth))
         .child(mark)
         .child(copy)
         .children(action_el)
@@ -483,6 +485,12 @@ fn build_card<S: 'static>(
         card = card.description(desc.clone());
     }
     lift(k, card, depth)
+}
+
+/// How much of a card's content shows: all of it on the front card and on every card of a spread
+/// stack, none on the cards peeking out behind a collapsed one, where it would be sliced.
+fn content_opacity(placed: bool, depth: usize) -> f32 {
+    if placed && depth == 0 { 1.0 } else { 0.0 }
 }
 
 /// A card's corner: the density's largest, so cards read as their own objects.
@@ -514,15 +522,17 @@ fn rim(k: &Kit, dark: f32, light: f32, inset: bool) -> Shadow {
     Shadow { spread: 0.5, color: tint(k, dark, light), inset, ..Shadow::default() }
 }
 
-/// A card's depth: an ambient fall and a contact line under the front card (softer behind it),
-/// a luminous half-point rim inside the edge so a clipped card keeps it, and in dark a
+/// A card's depth: a wide ambient bloom and a nearer fall (only the front card blooms), a contact
+/// line, a luminous half-point rim inside the edge so a clipped card keeps it, and in dark a
 /// catch-light along the top.
 fn lift(k: &Kit, card: El, depth: usize) -> El {
-    let (ambient, contact) = if k.dark { (0.36, 0.42) } else { (0.08, 0.06) };
-    let soften = if depth == 0 { 1.0 } else { 0.5 };
+    let (bloom, ambient, contact) = if k.dark { (0.28, 0.36, 0.42) } else { (0.06, 0.08, 0.06) };
+    let soften = if depth == 0 { 1.0 } else { 0.4 };
+    let bloom = if depth == 0 { bloom } else { 0.0 };
     let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a * soften), ..Shadow::default() };
     let card = card
-        .box_shadow(cast(10.0, 28.0, ambient))
+        .box_shadow(cast(18.0, 44.0, bloom))
+        .box_shadow(cast(8.0, 20.0, ambient))
         .box_shadow(cast(1.0, 3.0, contact))
         .box_shadow(rim(k, 0.12, 0.08, true));
     if k.dark {
