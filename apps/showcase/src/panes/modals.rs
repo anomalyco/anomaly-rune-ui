@@ -3,7 +3,7 @@
 
 use anomaly_rune_ui::{
     KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle, ScrimBounds, SettingsRow,
-    SettingsSection, Toast, keycaps, page,
+    SettingsSection, Toast, keycaps, page, surface,
 };
 use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, TextInput};
@@ -103,16 +103,30 @@ fn tint(p: Paint, dark: f32, light: f32) -> Color {
 }
 
 /// A recessed well for content inside a modal: a step into the panel rather than a card raised
-/// off it, so it reads the same over either appearance.
-fn well(p: Paint, key: &str) -> El {
+/// off it, under the same overhead light as every surface: its top lip falls into shadow and
+/// its bottom lip catches the light, as a keycap tray's do.
+fn well(p: Paint, key: &str, radius: f32) -> El {
+    let (lip_top, lip_bottom) =
+        if p.dark() { (Color::BLACK.alpha(0.32), p.k.light(0.07)) } else { (p.k.dark_a(0.09), p.k.dark_a(0.04)) };
     col()
         .key(key.to_owned())
         .w_full()
-        .radius(p.m.radii.lg)
+        .radius(radius)
         .continuous_corners()
         .fill(tint(p, 0.035, 0.025))
-        .box_shadow(Shadow { spread: 0.5, color: tint(p, 0.06, 0.06), inset: true, ..Shadow::default() })
+        .border_gradient(surface::RIM, lip_top, lip_bottom)
+        .box_shadow(Shadow {
+            y: 0.5,
+            blur: 1.5,
+            color: Color::BLACK.alpha(if p.dark() { 0.22 } else { 0.04 }),
+            inset: true,
+            ..Shadow::default()
+        })
 }
+
+/// A text field's inner padding: a row inside the form's well starts its words where the
+/// fields above start theirs.
+const FIELD_INSET: f32 = 8.0;
 
 fn separator(p: Paint, key: String) -> El {
     el().key(key).h(p.hair.max(0.5)).mx(p.m.row_px).fill(tint(p, 0.06, 0.06)).a11y_hidden()
@@ -156,7 +170,7 @@ fn confirm(p: Paint) -> El {
         .child(text("3 drafts kept").key("drafts").font(p.tabular(p.description())).color(p.faint()));
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
         .description("Your other devices stay signed in. Drafts stay on this Mac.")
-        .body(well(p, "account-well").child(account))
+        .body(well(p, "account-well", p.m.radii.lg).child(account))
         .button(
             Button::new("Cancel")
                 .variant(ButtonVariant::Neutral)
@@ -224,11 +238,18 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
                 .child(text("Visibility").key("label").font(p.label()).color(p.muted()).a11y_hidden())
                 .child(picker),
         );
-    let notify = well(p, "notify-well").child(
-        SettingsRow::new("notify-row", "Tell collaborators")
-            .description("They see the new name the next time they open it.")
-            .switch(f.notify, |s: &mut Studio, on| s.form.notify = on)
-            .build(p),
+    // On the fields' spine, as round as they are, its words where theirs start.
+    let radius = p.m.radii.md;
+    let notify = col().key("notify").w_full().px(p.m.row_px).child(
+        well(p, "notify-well", radius).child(
+            SettingsRow::new("notify-row", "Tell collaborators")
+                .description("They see the new name the next time they open it.")
+                .switch(f.notify, |s: &mut Studio, on| s.form.notify = on)
+                .build(p)
+                .px(FIELD_INSET)
+                .radius(radius)
+                .continuous_corners(),
+        ),
     );
     let empty = f.name.text.trim().is_empty();
     ModalPanel::new("form-modal", "Rename workspace", ModalWidth::Medium)
@@ -260,7 +281,7 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
 
 fn reference(p: Paint) -> El {
     let column = |key: &str, title: &str, entries: &[(&str, &[&str])]| {
-        let mut list = well(p, "list");
+        let mut list = well(p, "list", p.m.radii.lg);
         for (index, (label, keys)) in entries.iter().enumerate() {
             if index > 0 {
                 list = list.child(separator(p, format!("sep{index}")));

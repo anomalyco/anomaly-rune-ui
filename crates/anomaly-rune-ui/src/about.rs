@@ -113,8 +113,11 @@ const MARK_LIFT: f32 = 0.025;
 /// The default Anomaly emblem at `size`: the mark in white on a top-lit ember squircle with a
 /// specular sheen, a lit inner rim and a two-layer drop shadow, like a macOS app icon. The
 /// emblem is the same in both appearances, as an app icon is; only its shadow adapts.
+///
+/// The sheen is an inner glow cast down from the top edge, so it follows the squircle's
+/// continuous corners exactly and never shows past them.
 pub fn app_mark(p: Paint, size: f32) -> El {
-    let top = rune_theme_opencode::ember(false, 9).mix(Color::WHITE, 0.12);
+    let top = rune_theme_opencode::ember(false, 9).mix(Color::WHITE, 0.16);
     let bottom = rune_theme_opencode::ember(false, 11);
     let (contact, ambient) = if p.dark() { (0.50, 0.42) } else { (0.16, 0.14) };
     el().key("app-mark")
@@ -123,12 +126,14 @@ pub fn app_mark(p: Paint, size: f32) -> El {
         .continuous_corners()
         .fill(bottom)
         .gradient(top, bottom)
-        // A soft specular bloom across the top, fading out before the middle.
-        .radial_gradient(
-            [0.5, 0.0],
-            [size * 0.85, size * 0.62],
-            [(0.0, Color::WHITE.alpha(0.24)), (0.55, Color::WHITE.alpha(0.06)), (1.0, Color::WHITE.alpha(0.0))],
-        )
+        // A soft specular sheen falling from the top edge, gone before the middle.
+        .box_shadow(Shadow {
+            y: size * 0.09,
+            blur: size * 0.22,
+            color: Color::WHITE.alpha(0.20),
+            inset: true,
+            ..Shadow::default()
+        })
         // Lit along the top edge, shaded along the bottom: a crisp inner rim.
         .border_gradient(p.hair.max(0.5), Color::WHITE.alpha(0.42), Color::BLACK.alpha(0.16))
         .box_shadow(Shadow { y: size / 64.0, blur: size / 32.0, color: p.k.dark_a(contact), ..Shadow::default() })
