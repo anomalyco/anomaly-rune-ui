@@ -1,5 +1,6 @@
-//! Copy-to-clipboard button with a `1.2s` spring morph to a success checkmark, built directly
-//! on [`rune_kit::CopyButtonState`] (zero duplicated timer machine).
+//! Copy-to-clipboard button whose glyph morphs into a success checkmark on a `0.14s`
+//! critically damped spring and holds it for [`COPY_DURATION`], built directly on
+//! [`rune_kit::CopyButtonState`] (zero duplicated timer machine).
 
 use std::rc::Rc;
 
@@ -11,15 +12,56 @@ use crate::theme::{Paint, Tone};
 /// Default confirmation window (seconds on `Tx::clock`).
 pub const COPY_DURATION: f64 = 1.2;
 
-/// Tactile spring pop for the checkmark entering, snappy exit for the copy glyph leaving.
-const TICK_IN: Spring = Spring::new(0.14, 0.18);
+/// How long the glyph morph takes, in seconds.
+pub const MORPH_SECS: f32 = 0.14;
+
+/// The checkmark settles in without overshoot; the copy glyph leaves a little faster.
+const TICK_IN: Spring = Spring::new(MORPH_SECS, 0.0);
 const TICK_OUT: Spring = Spring::new(0.10, 0.0);
+
+/// The glyph and the square it centres in.
+const GLYPH: f32 = 14.0;
+const GLYPH_SLOT: f32 = 16.0;
+/// An inline button's height: beside an 11-point caption, inside its line's rhythm.
+const COMPACT_H: f32 = 22.0;
+// Still a comfortable pointer target.
+const _: () = assert!(COMPACT_H >= 20.0);
+/// A labelled button's text inset from its trailing edge, and its glyph-to-label gap.
+const LABEL_TRAIL: f32 = 8.0;
+const LABEL_GAP: f32 = 5.0;
+/// Opacity of a button that can't be pressed now.
+const DISABLED_ALPHA: f32 = 0.45;
 
 type CopyAccess<S> = Rc<dyn for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState>;
 type CopyCallback<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
 
-/// A compact copy button (icon-only or labeled) that copies `value` via [`Tx::copy`],
-/// announces politely, and morphs its glyph into a green checkmark for `1.2s`.
+/// A copy button's box: its height, and its insets before the glyph and after the label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CopyGeometry {
+    pub height: f32,
+    /// Icon-only buttons are square: `width == Some(height)`.
+    pub width: Option<f32>,
+    pub lead: f32,
+    pub trail: f32,
+    pub gap: f32,
+}
+
+impl CopyGeometry {
+    /// The glyph sits concentric in its end: equal clearance above, below and before it, so a
+    /// labelled button's lead inset is its vertical inset.
+    pub(crate) fn new(row_h_compact: f32, compact: bool, labelled: bool) -> Self {
+        let height = if compact { COMPACT_H } else { row_h_compact };
+        let inset = ((height - GLYPH_SLOT) / 2.0).max(0.0);
+        if labelled {
+            Self { height, width: None, lead: inset, trail: LABEL_TRAIL, gap: LABEL_GAP }
+        } else {
+            Self { height, width: Some(height), lead: 0.0, trail: 0.0, gap: 0.0 }
+        }
+    }
+}
+
+/// A copy button (icon-only by default, or labelled) that copies `value` via [`Tx::copy`],
+/// announces politely, and morphs its glyph into a green checkmark for [`COPY_DURATION`].
 pub struct CopyButton<S> {
     key: String,
     value: String,
@@ -28,6 +70,8 @@ pub struct CopyButton<S> {
     label: String,
     copied_label: String,
     show_label: bool,
+    compact: bool,
+    disabled: bool,
     duration: f64,
     on_copy: Option<CopyCallback<S>>,
 }
@@ -47,16 +91,20 @@ impl<S: 'static> CopyButton<S> {
             label: "Copy".to_owned(),
             copied_label: "Copied".to_owned(),
             show_label: false,
+            compact: false,
+            disabled: false,
             duration: COPY_DURATION,
             on_copy: None,
         }
     }
 
+    /// The accessible name at rest (and the visible label with [`Self::show_label`]).
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = label.into();
         self
     }
 
+    /// The accessible name, visible label and announcement once copied.
     pub fn copied_label(mut self, label: impl Into<String>) -> Self {
         self.copied_label = label.into();
         self
@@ -65,6 +113,19 @@ impl<S: 'static> CopyButton<S> {
     /// Shows the resting/copied text label beside the morphing glyph (`false` by default).
     pub fn show_label(mut self, show: bool) -> Self {
         self.show_label = show;
+        self
+    }
+
+    /// A 22-point button for an inline caption line (a version stamp, a path) rather than a
+    /// row's control rail.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
+        self
+    }
+
+    /// Dims the button and stops it taking focus or presses (nothing to copy yet).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -84,51 +145,33 @@ impl<S: 'static> CopyButton<S> {
     pub fn build(self, p: Paint) -> El {
         let k = p.k;
         let c = &k.c;
-        let copied = self.state.is_copied();
+        let copied = self.state.is_copied() && !self.disabled;
         let active_label = if copied { self.copied_label.clone() } else { self.label.clone() };
         let morph = Transition::scale(0.6).springs(SpringPair::new(TICK_IN, TICK_OUT));
+        let g = CopyGeometry::new(p.m.row_h_compact, self.compact, self.show_label);
 
         let glyph = if copied {
-            icon(k.glyph.check, 14.0)
-                .key("glyph-check")
-                .color(p.tone_mark(Tone::Success))
-                .transition(morph)
+            icon(k.glyph.check, GLYPH).key("glyph-check").color(p.tone_mark(Tone::Success))
         } else {
-            icon(k.glyph.copy, 14.0)
-                .key("glyph-copy")
-                .color(c.icon_muted)
-                .transition(morph)
+            icon(k.glyph.copy, GLYPH).key("glyph-copy").color(c.icon_muted)
         };
-        let slot = el().key("glyph-slot").size(16.0, 16.0).center().child(glyph).a11y_hidden();
-
-        let access = self.access;
-        let payload = self.value;
-        let duration = self.duration;
-        let announce = self.copied_label;
-        let on_copy = self.on_copy;
+        let slot =
+            el().key("glyph-slot").size(GLYPH_SLOT, GLYPH_SLOT).center().child(glyph.transition(morph)).a11y_hidden();
 
         let mut btn = row()
             .key(self.key)
             .role("button")
             .label(active_label.clone())
-            .h(p.m.row_h_compact)
-            .px(if self.show_label { 8.0 } else { 6.0 })
-            .gap(6.0)
+            .h(g.height)
+            .gap(g.gap)
             .center()
             .radius(p.m.radii.sm)
             .continuous_corners()
-            .focusable(true)
-            .focus_ring(2.0, 0.0, c.border_focus)
-            .child(slot)
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                tx.copy(payload.clone());
-                access(s).trigger_tx(duration, tx);
-                tx.announce(announce.clone(), LiveRegion::Polite);
-                if let Some(ref cb) = on_copy {
-                    cb(s, tx);
-                }
-            });
-
+            .child(slot);
+        btn = match g.width {
+            Some(w) => btn.w(w),
+            None => btn.pl(g.lead).pr(g.trail),
+        };
         if self.show_label {
             btn = btn.child(
                 text(active_label)
@@ -139,6 +182,24 @@ impl<S: 'static> CopyButton<S> {
             );
         }
 
+        if self.disabled {
+            return btn.disabled(true).opacity(DISABLED_ALPHA);
+        }
+
+        let access = self.access;
+        let payload = self.value;
+        let duration = self.duration;
+        let announce = self.copied_label;
+        let on_copy = self.on_copy;
+        let btn =
+            btn.focusable(true).focus_ring(2.0, 0.0, c.border_focus).on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                tx.copy(payload.clone());
+                access(s).trigger_tx(duration, tx);
+                tx.announce(announce.clone(), LiveRegion::Polite);
+                if let Some(ref cb) = on_copy {
+                    cb(s, tx);
+                }
+            });
         k.interactive(btn)
     }
 }

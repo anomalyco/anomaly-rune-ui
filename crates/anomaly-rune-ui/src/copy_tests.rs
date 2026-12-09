@@ -1,6 +1,15 @@
 use rune::Tx;
 
 use super::*;
+use crate::theme::{DensityProfile, Paint};
+
+struct Host {
+    copy: CopyButtonState,
+}
+
+fn button(state: &CopyButtonState) -> CopyButton<Host> {
+    CopyButton::new("copy", "value", state, |h: &mut Host| &mut h.copy)
+}
 
 #[test]
 fn copy_button_state_ticks_for_default_duration() {
@@ -14,4 +23,59 @@ fn copy_button_state_ticks_for_default_duration() {
     assert!(state.is_copied());
     assert!(state.poll(COPY_DURATION));
     assert!(!state.is_copied());
+}
+
+#[test]
+fn icon_only_buttons_are_square_on_every_rail() {
+    for profile in DensityProfile::ALL {
+        let h = profile.metrics().row_h_compact;
+        let g = CopyGeometry::new(h, false, false);
+        assert_eq!(g.width, Some(g.height), "{profile:?}");
+        assert_eq!(g.height, h);
+    }
+    let inline = CopyGeometry::new(28.0, true, false);
+    assert_eq!((inline.width, inline.height), (Some(COMPACT_H), COMPACT_H));
+}
+
+#[test]
+fn labelled_glyph_sits_concentric_in_its_end() {
+    for profile in DensityProfile::ALL {
+        for compact in [false, true] {
+            let g = CopyGeometry::new(profile.metrics().row_h_compact, compact, true);
+            let vertical = (g.height - GLYPH_SLOT) / 2.0;
+            assert_eq!(g.lead, vertical, "{profile:?} compact {compact}");
+            assert!(g.trail >= g.lead, "text needs at least the glyph's clearance");
+        }
+    }
+}
+
+#[test]
+fn compact_fits_a_caption_line_and_still_takes_a_pointer() {
+    for profile in DensityProfile::ALL {
+        assert!(COMPACT_H < profile.metrics().row_h_compact);
+    }
+}
+
+#[test]
+fn duration_ignores_nonsense() {
+    let state = CopyButtonState::new();
+    assert_eq!(button(&state).duration(f64::NAN).duration, COPY_DURATION);
+    assert_eq!(button(&state).duration(-1.0).duration, COPY_DURATION);
+    assert_eq!(button(&state).duration(2.5).duration, 2.5);
+}
+
+#[test]
+fn builds_every_state_in_both_appearances() {
+    let mut copied = CopyButtonState::new();
+    copied.trigger_tx(COPY_DURATION, &mut Tx::default());
+    let rest = CopyButtonState::new();
+    for dark in [false, true] {
+        let p = Paint::new(dark, DensityProfile::Utility, 2.0);
+        for state in [&rest, &copied] {
+            let _ = button(state).build(p);
+            let _ = button(state).compact().build(p);
+            let _ = button(state).show_label(true).build(p);
+            let _ = button(state).disabled(true).build(p);
+        }
+    }
 }

@@ -1,11 +1,21 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
-//! and the one thing to do about it.
+//! and the one thing to do about it. Every row's status and action sit in two fixed columns on
+//! the right rail, so dots, words and buttons line up down the card.
 
 use rune::{El, Icon, Tx, TxHandler, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
+
+/// Between a status dot and its word.
+const CHIP_GAP: f32 = 6.0;
+/// Between the status column and the action column.
+const RAIL_GAP: f32 = 16.0;
+/// A large push button's side padding (the kit's, set in `theme::build`).
+const BUTTON_PX: f32 = 12.0;
+/// Room for a button's ring and rounding beyond its measured label.
+const BUTTON_SLACK: f32 = 4.0;
 
 /// Where a permission stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -20,11 +30,13 @@ pub enum PermissionStatus {
 }
 
 impl PermissionStatus {
+    pub const ALL: [PermissionStatus; 3] = [Self::Required, Self::Granted, Self::NeedsRestart];
+
     pub const fn label(self) -> &'static str {
         match self {
             Self::Required => "Required",
             Self::Granted => "Granted",
-            Self::NeedsRestart => "Needs restart",
+            Self::NeedsRestart => "Needs relaunch",
         }
     }
 
@@ -50,8 +62,7 @@ impl PermissionStatus {
     }
 }
 
-/// One permission: an icon, its name, what it's for (or, while it waits on a relaunch, that),
-/// a status chip and its action.
+/// One permission: an icon, its name, what it's for, a status chip and its action.
 pub struct PermissionRow {
     key: String,
     icon: &'static Icon,
@@ -106,41 +117,68 @@ impl PermissionRow {
     }
 
     pub fn build(self, p: Paint) -> El {
+        let rail = Rail::measure(p);
+        self.build_on(p, rail)
+    }
+
+    fn build_on(self, p: Paint, rail: Rail) -> El {
         let status = self.status;
-        let line = match status {
-            PermissionStatus::NeedsRestart => ("Relaunch to finish turning this on.".to_owned(), Tone::Accent),
-            _ => (self.purpose, Tone::Muted),
-        };
-        let mut built = SettingsRow::new(self.key, self.title.clone())
-            .icon(self.icon)
-            .status(line.0, line.1)
-            .highlighted(self.highlighted)
-            .control(status_chip(p, status));
         let button_label = self.action_label.or_else(|| status.action().map(str::to_owned));
-        if let Some(label) = button_label {
-            let variant =
-                if status == PermissionStatus::Required { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
-            let mut button = Button::new(label.clone())
-                .variant(variant)
+        let button = button_label.map(|label| {
+            // "Allow Microphone", not "Allow… Microphone".
+            let said = format!("{} {}", label.trim_end_matches('…'), self.title);
+            let mut button = Button::new(label)
+                .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Large)
                 .build(p.k)
                 .key("action")
-                .label(format!("{label} {}", self.title));
+                .label(said);
             if let Some(act) = self.action {
                 button = button.on_press_handler(act);
             }
-            built = built.control(button);
-        }
-        built.build(p).a11y_value(status.label())
+            button
+        });
+        let controls = row()
+            .key("rail")
+            .gap(RAIL_GAP)
+            .center_y()
+            .child(row().key("status-col").w(rail.status).center_y().child(status_chip(p, status)))
+            .child(row().key("action-col").min_w(rail.action).justify_end().center_y().children(button));
+        SettingsRow::new(self.key, self.title)
+            .icon(self.icon)
+            .description(self.purpose)
+            .highlighted(self.highlighted)
+            .control(controls)
+            .build(p)
+            .a11y_value(status.label())
     }
 }
 
-/// A static status dot and its word (idle statuses never run infinite pulse loops).
+/// The two right-hand columns every row shares: the widest status chip, and the widest
+/// default action button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Rail {
+    status: f32,
+    action: f32,
+}
+
+impl Rail {
+    fn measure(p: Paint) -> Self {
+        let widest = |labels: &mut dyn Iterator<Item = &str>, style| {
+            labels.map(|label| rune::text::measure(label, &[], style, None).0).fold(0.0_f32, f32::max)
+        };
+        let words = widest(&mut PermissionStatus::ALL.iter().map(|s| s.label()), p.tag());
+        let actions = widest(&mut PermissionStatus::ALL.iter().filter_map(|s| s.action()), p.strong());
+        Self { status: (p.m.dot + CHIP_GAP + words).ceil(), action: (actions + 2.0 * BUTTON_PX + BUTTON_SLACK).ceil() }
+    }
+}
+
+/// A static status dot and its word. Nothing here loops: a checklist at rest draws no frames.
 pub fn status_chip(p: Paint, status: PermissionStatus) -> El {
     let tone = status.tone();
     row()
         .key("status")
-        .gap(6.0)
+        .gap(CHIP_GAP)
         .center_y()
         .child(p.dot(tone))
         .child(text(status.label()).key("status-label").font(p.tag()).color(p.tone(tone)))
@@ -186,7 +224,9 @@ impl PermissionChecklist {
             .font(p.tabular(p.meta()))
             .color(if done { p.success() } else { p.muted() });
         let accessory = row().key("accessory").gap(10.0).center_y().child(count).children(self.accessory);
-        let built_rows = self.rows.into_iter().map(|row| row.build(p));
+        // One measurement for the whole card, so every row's columns match.
+        let rail = Rail::measure(p);
+        let built_rows = self.rows.into_iter().map(|row| row.build_on(p, rail));
         SettingsSection::new(self.key, self.title).accessory(accessory).rows(built_rows).build(p)
     }
 }
