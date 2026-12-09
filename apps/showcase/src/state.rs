@@ -374,7 +374,7 @@ impl Default for Studio {
             prev_permissions: None,
             prev_shortcuts: None,
             modal: None,
-            scrim: ScrimBounds::ContentInset,
+            scrim: ScrimBounds::Window,
             form: Form {
                 name: TextEdit::new("Atlas"),
                 name_error: None,

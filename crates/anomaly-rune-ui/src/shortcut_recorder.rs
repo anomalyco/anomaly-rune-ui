@@ -9,9 +9,11 @@ use std::rc::Rc;
 use rune::{Color, El, LiveRegion, Shadow, Shortcut, ShortcutError, Tx, col, row, text};
 use rune_headless::shortcut::{ShortcutAccess, ShortcutChange, ShortcutValidate};
 pub use rune_headless::{ShortcutRecorderState, ShortcutRejection, shortcut_error_message, shortcut_rejection_message};
-use rune_kit::{Button, ButtonVariant, ControlSize, Keybind};
+use rune_kit::Keybind;
 
+use crate::button::{Button, ButtonSize, ButtonTone};
 use crate::keycaps::{Held, KEY_UP, KeySize, chord_text, held_caps, key_motion, tray_empty, tray_held, well};
+use crate::surface::mini_caps;
 use crate::theme::{KEYS, Paint, Tone};
 
 /// Where a recorder sits: `Inline` as a row's trailing control (its problem goes in the row's
@@ -276,9 +278,13 @@ impl<S: 'static> ShortcutRecorder<S> {
                 res
             })
         }))
-        .build();
-        // The inline recorder's fill bleeds past the row's control rail so its tray sits on it.
-        let control = if self.layout == RecorderLayout::Inline { control.mr(-KEYS.focus_pad) } else { control };
+        .build()
+        // A click focuses it even where clicks light no ring: focus carries Escape to it, and
+        // losing focus to another recorder stops it, so only one ever listens.
+        .focus_on_press();
+        // At rest the tray sits on the rail; listening, the ring stays inside it, off the card edge.
+        let bleed = self.layout == RecorderLayout::Inline && !phase.is_listening();
+        let control = if bleed { control.mr(-KEYS.focus_pad) } else { control };
 
         let current = self.state.shortcut().cloned();
         let mut actions = Vec::new();
@@ -358,12 +364,7 @@ fn commit<S: 'static>(
 }
 
 fn quiet<S: 'static>(p: Paint, key: &str, label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
-    Button::new(label)
-        .variant(ButtonVariant::GhostMuted)
-        .control_size(ControlSize::Small)
-        .on_press_tx(press)
-        .build(p.k)
-        .key(key)
+    Button::new(label).tone(ButtonTone::GhostMuted).size(ButtonSize::Small).key(key).on_press_tx(press).build(p)
 }
 
 /// Keycap legends a platform draws for modifiers, which keep their place in the tray by name.
@@ -453,14 +454,23 @@ fn lead(p: Paint, size: KeySize) -> f32 {
     (size.tray_h() - p.m.dot) / 2.0
 }
 
+/// A listening inline recorder's quiet Escape cap, concentric with the face's rounded end.
+const ESC_CAP: f32 = 18.0;
+fn escape_cap(p: Paint, size: KeySize) -> El {
+    let inset = ((size.tray_h() - ESC_CAP) / 2.0).max(0.0);
+    let cap = mini_caps(p, "esc-cap", &["esc"], ESC_CAP);
+    row().key("esc").h(size.tray_h()).pr(inset).center_y().child(cap).a11y_hidden()
+}
+
 fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
     let k = p.k;
     let c = &k.c;
     let slot = match (phase, shown_keys(phase)) {
         (_, Some(keys)) => tray_held(p, "tray", size, &keys),
         (RecorderPhase::Idle { .. }, None) => tray_empty(p, "slot", size, EMPTY),
-        (_, None) => row().key("slot").h(size.tray_h()).pr(lead(p, size)).center_y().child(prompt(p)),
+        (_, None) => row().key("slot").h(size.tray_h()).center_y().child(prompt(p)),
     };
+    let esc = phase.is_listening().then(|| escape_cap(p, size));
     let marked = mark(p, phase);
     let mut face = row()
         .key("face")
@@ -474,7 +484,8 @@ fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
         face = face.pl(lead(p, size) + KEYS.focus_pad);
     }
     let [line, halo] = rings(p, phase);
-    let face = face.children(marked).child(slot).box_shadow(line).box_shadow(halo).motion(key_motion(p, KEY_UP));
+    let face = face.children(marked).child(slot).children(esc);
+    let face = face.box_shadow(line).box_shadow(halo).motion(key_motion(p, KEY_UP));
     match phase {
         // The kit's hover: in at once, out on a short ease.
         RecorderPhase::Idle { .. } => k.interactive(face),

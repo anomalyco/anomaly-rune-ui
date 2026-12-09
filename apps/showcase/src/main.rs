@@ -28,6 +28,8 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('k') && plain {
         if s.modal.is_none() {
             s.palette.toggle();
+            // A keyboard-summoned overlay appears and leaves in the frame it's asked for.
+            tx.instant();
         }
         return true;
     }
@@ -85,6 +87,10 @@ fn spec() -> AppSpec<Studio> {
             ("permissions-light", |s| {
                 s.go(Pane::Permissions);
                 s.dark = Some(false);
+            }),
+            ("shortcuts-listening", |s| {
+                s.go(Pane::Shortcuts);
+                s.shortcuts.dictation.begin();
             }),
             ("shortcuts-light", |s| {
                 s.go(Pane::Shortcuts);

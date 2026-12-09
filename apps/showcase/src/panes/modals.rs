@@ -3,7 +3,7 @@
 
 use anomaly_rune_ui::{
     Button, ButtonTone, KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle,
-    ScrimBounds, Segmented, SettingsRow, SettingsSection, Toast, Tone, field_error, keycaps, page, surface,
+    ScrimBounds, Segmented, SettingsRow, SettingsSection, Toast, field_error, keycaps, page, surface,
 };
 use rune::{Color, El, Shadow, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::TextInput;
@@ -192,7 +192,6 @@ fn confirm(p: Paint) -> El {
         )
         .child(text("3 drafts kept").key("drafts").font(p.tabular(p.description())).color(p.faint()));
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
-        .icon(&icons::CIRCLE_EXCLAMATION, Tone::Danger)
         .description("Your other devices stay signed in.")
         .body(well(p, "account-well", p.m.radii.lg).child(account))
         .button(Button::new("Cancel").key("cancel").on_press(close).build(p))

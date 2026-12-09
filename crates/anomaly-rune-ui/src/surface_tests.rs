@@ -46,15 +46,18 @@ fn higher_surfaces_cast_longer_shadows() {
 }
 
 #[test]
-fn the_catch_light_is_dark_only_and_stays_subtle() {
-    let [dark, light] = paints();
-    for level in SurfaceLevel::ALL {
-        assert!(level.catch_light(light).is_none());
-        if let Some(glint) = level.catch_light(dark) {
-            assert!(glint.inset && glint.y == 0.5 && glint.color.a <= 0.08);
-        }
+fn dark_rims_stay_understated_and_firm_up_only_a_little_with_height() {
+    let [dark, _] = paints();
+    let mut last = 0.0;
+    for level in [SurfaceLevel::Card, SurfaceLevel::Panel, SurfaceLevel::Floating, SurfaceLevel::Overlay] {
+        let (top, bottom) = level.rim(dark);
+        // A quiet line, never a glowing edge: no rim's top passes 15% white, and its bottom
+        // stays within a few points of its top so the sides never read as a gradient.
+        assert!(top.a <= 0.15, "{level:?} top {}", top.a);
+        assert!(top.a - bottom.a <= 0.051, "{level:?} {} → {}", top.a, bottom.a);
+        assert!(top.a >= last, "{level:?}: a higher surface's rim is never quieter");
+        last = top.a;
     }
-    assert!(SurfaceLevel::Panel.catch_light(dark).is_some());
 }
 
 #[test]
@@ -74,9 +77,10 @@ fn a_dark_overlay_plainly_floats_above_the_panel_behind_it() {
     let (overlay, floating) = (ground(SurfaceLevel::Overlay, dark), ground(SurfaceLevel::Floating, dark));
     // The highest surface is the lightest ground in a dark window.
     assert!(lightness(overlay) > lightness(floating), "overlay {overlay:?} floating {floating:?}");
+    // A calm step off the panel, clearly lifted but never a bright slab.
     let lift = crate::color::delta_e(overlay, panel);
-    assert!(lift >= 0.05, "a modal stands {lift:.3} off the panel");
-    assert_eq!(SurfaceLevel::Overlay.fill(dark).alpha(1.0).hex(), "#252527ff");
+    assert!((0.02..0.06).contains(&lift), "a modal stands {lift:.3} off the panel");
+    assert_eq!(SurfaceLevel::Overlay.fill(dark).alpha(1.0).hex(), "#1d1d1fff");
 }
 
 #[test]

@@ -209,3 +209,69 @@ fn every_phase_builds_in_both_layouts_appearances_and_motion_settings() {
         }
     }
 }
+
+/// Two inline recorders side by side, in a window where a click never lights a focus ring.
+struct Pair {
+    a: ShortcutRecorderState,
+    b: ShortcutRecorderState,
+}
+
+fn pair_view(s: &Pair, cx: &mut rune::Cx<Pair>) -> El {
+    cx.keyboard_focus_only();
+    let p = Paint::new(true, crate::theme::DensityProfile::Utility, 2.0);
+    row()
+        .key("root")
+        .padding(24.0)
+        .gap(48.0)
+        .child(ShortcutRecorder::new("rec-a", &s.a, |s: &mut Pair| &mut s.a).label("A").build(p))
+        .child(ShortcutRecorder::new("rec-b", &s.b, |s: &mut Pair| &mut s.b).label("B").build(p))
+}
+
+fn pair() -> rune::Runtime<Pair> {
+    let state = Pair { a: ShortcutRecorderState::new(Some(chord("alt+space"))), b: ShortcutRecorderState::new(None) };
+    let mut rt = rune::Runtime::new(state, pair_view, (640.0, 160.0), rune::Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+#[test]
+fn a_click_focuses_the_recorder_so_only_one_listens_and_escape_reaches_it() {
+    let mut rt = pair();
+    rt.click("rec-a");
+    rt.frame(0.016);
+    assert!(rt.state.a.is_recording() && !rt.state.b.is_recording(), "A listens alone");
+    assert!(rt.has_focus(), "the click focused A, even with keyboard-only focus rings");
+
+    rt.click("rec-b");
+    rt.frame(0.016);
+    assert!(!rt.state.a.is_recording(), "B took focus, so A stopped listening");
+    assert!(rt.state.b.is_recording(), "only B listens");
+    assert_eq!(rt.state.a.shortcut(), Some(&chord("alt+space")), "A keeps its chord");
+
+    rt.physical_input(press(PhysicalKeyCode::Escape, Mods::default()));
+    rt.frame(0.016);
+    assert!(!rt.state.b.is_recording(), "Escape stops B");
+    assert!(!rt.state.a.is_recording());
+}
+
+#[test]
+fn a_listening_inline_recorder_shows_escape_and_stays_inside_its_rail() {
+    let mut rt = pair();
+    let right = |rt: &rune::Runtime<Pair>, key: &str| {
+        rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).map(|e| e.rect[0] + e.rect[2])
+    };
+    // How far the face reaches past the end of its own line.
+    let bleed = |rt: &rune::Runtime<Pair>| {
+        right(rt, "rec-a").expect("the face is drawn") - right(rt, "rec-a-line").expect("its line is drawn")
+    };
+    assert!(right(&rt, "esc").is_none(), "at rest there's nothing to cancel");
+    assert!(bleed(&rt) > 0.0, "at rest the tray sits on the rail, its hover fill reaching past it");
+
+    rt.click("rec-a");
+    rt.settle_all();
+    rt.frame(0.016);
+    assert!(rt.state.a.is_recording());
+    assert!(bleed(&rt).abs() < 0.01, "listening, the ring stays inside the rail: {}", bleed(&rt));
+    let (face, esc) = (right(&rt, "rec-a").expect("the face"), right(&rt, "esc").expect("Escape's keycap shows"));
+    assert!(esc < face, "Escape's cap sits inside the face's end ({esc} vs {face})");
+}

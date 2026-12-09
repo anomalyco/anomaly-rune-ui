@@ -75,6 +75,57 @@ fn primary_k_opens_quick_jump_from_any_pane_and_escape_closes_it() {
     assert!(!rt.state.palette.is_open());
 }
 
+/// Every element of Quick Jump on screen now: the scrim, and everything inside its layer.
+fn palette_parts(rt: &Runtime<Studio>) -> Vec<(String, f32)> {
+    rt.elements()
+        .into_iter()
+        .filter(|e| {
+            e.key.as_deref() == Some("palette-scrim") || e.path.split('/').any(|segment| segment == "palette-layer")
+        })
+        .map(|e| (e.key.unwrap_or_default(), e.opacity))
+        .collect()
+}
+
+#[test]
+fn quick_jump_opens_and_closes_whole_in_one_frame_with_no_fade() {
+    let mut rt = runtime();
+    let open_whole = |rt: &Runtime<Studio>, how: &str| {
+        let parts = palette_parts(rt);
+        for key in ["palette-scrim", "palette", "palette-head", "palette-rows", "palette-foot", "palette-row-go-general"] {
+            assert!(parts.iter().any(|(k, _)| k == key), "{how}: {key} is up in the first frame");
+        }
+        for (key, opacity) in parts {
+            assert!(opacity >= 0.999, "{how}: {key} is whole in the first frame, not fading in ({opacity})");
+        }
+    };
+    let closed = |rt: &Runtime<Studio>, how: &str| {
+        for (key, opacity) in palette_parts(rt) {
+            assert!(opacity <= 0.001, "{how}: {key} is gone in the frame it closed ({opacity})");
+        }
+    };
+
+    rt.key(primary('k'));
+    rt.frame(0.016);
+    assert!(rt.state.palette.is_open());
+    open_whole(&rt, "⌘K");
+    rt.key(plain(Key::Escape));
+    rt.frame(0.016);
+    assert!(!rt.state.palette.is_open());
+    closed(&rt, "Escape");
+
+    rt.key(primary('k'));
+    rt.frame(0.016);
+    rt.key(primary('k'));
+    rt.frame(0.016);
+    assert!(!rt.state.palette.is_open());
+    closed(&rt, "⌘K again");
+
+    rt.click("quick-jump");
+    rt.frame(0.016);
+    assert!(rt.state.palette.is_open(), "the sidebar's pill opens Quick Jump");
+    open_whole(&rt, "the pill");
+}
+
 #[test]
 fn quick_jump_takes_typing_arrows_and_enter_through_its_focused_search() {
     let mut rt = runtime();
@@ -542,9 +593,10 @@ fn clicking_a_control_never_lights_a_focus_ring_but_tab_does() {
     let mut rt = runtime();
     rt.update(|s, _| s.go(Pane::Modals));
     rt.frame(0.1);
-    rt.click("scrim-control-1");
+    assert_eq!(rt.state.scrim, ScrimBounds::Window, "a modal dims the whole window by default");
+    rt.click("scrim-control-0");
     rt.frame(0.2);
-    assert_eq!(rt.state.scrim, ScrimBounds::Window, "the click picks");
+    assert_eq!(rt.state.scrim, ScrimBounds::ContentInset, "the click picks");
     assert!(!rt.has_focus(), "but takes no focus, so no ring flashes");
     rt.key(plain(Key::Tab));
     rt.frame(0.3);
@@ -583,7 +635,7 @@ fn part_of(rt: &Runtime<Studio>, row: &str, part: &str) -> Option<([f32; 4], f32
 }
 
 #[test]
-fn grant_all_swaps_every_status_in_place_without_sideways_travel() {
+fn grant_all_and_reset_land_every_row_in_the_frame_they_are_pressed() {
     let mut rt = tall_runtime();
     rt.update(|s, _| {
         s.go(Pane::Permissions);
@@ -592,43 +644,55 @@ fn grant_all_swaps_every_status_in_place_without_sideways_travel() {
     rt.settle_all();
     rt.frame(TICK);
     let rows = ["microphone", "accessibility", "screen", "notifications"];
-    let x_of = |rt: &Runtime<Studio>, row: &str, part: &str| part_of(rt, row, part).map(|(r, _)| (r[0], r[0] + r[2]));
-    let mut before = Vec::new();
+    let right = |r: [f32; 4]| r[0] + r[2];
+    // Whole, or gone (a part that left may linger one frame, invisible and inert).
+    let whole = |rt: &Runtime<Studio>, row: &str, part: &str| {
+        let (rect, opacity) = part_of(rt, row, part).unwrap_or_else(|| panic!("{row}/{part} is drawn"));
+        assert!(opacity >= 0.999, "{row}/{part} is whole at once, not fading ({opacity})");
+        rect
+    };
+    let gone = |rt: &Runtime<Studio>, row: &str, part: &str| {
+        let left = part_of(rt, row, part).map_or(0.0, |(_, opacity)| opacity);
+        assert!(left <= 0.001, "{row}/{part} is gone at once, not fading ({left})");
+    };
+
+    let mut rail = None;
     for row in rows {
-        for part in ["action-col", "status-col", "pending-status", "action-btn"] {
-            let x = x_of(&rt, row, part).unwrap_or_else(|| panic!("{row}/{part} is drawn while pending"));
-            before.push((row, part, x));
-        }
+        // The pending status reads with the row's name, just after its title.
+        let title = whole(&rt, row, &format!("{row}-title"));
+        let status = whole(&rt, row, "pending-status");
+        let gap = status[0] - right(title);
+        assert!((gap - 8.0).abs() <= 0.5, "{row}: status sits 8 pt after the title, not {gap}");
+        assert!((status[1] + status[3] / 2.0 - (title[1] + title[3] / 2.0)).abs() <= 1.0, "{row}: on the title's line");
+        // The right rail holds only the action, every row ending on one edge.
+        let col = right(whole(&rt, row, "action-col"));
+        assert!((right(whole(&rt, row, "action-btn")) - col).abs() <= 1.0, "{row}: the button ends on the rail");
+        let rail = *rail.get_or_insert(col);
+        assert!((col - rail).abs() <= 0.5, "{row}: one rail down the card ({col} vs {rail})");
     }
+    let rail = rail.unwrap_or_default();
 
     rt.click("permissions-accessory");
     assert!(rt.state.permissions.iter().all(|p| p.is_granted()), "Grant all grants everything");
-    let mut faded = [false; 4];
-    for _ in 0..15 {
-        rt.frame(TICK);
-        for (row, part, (left, right)) in &before {
-            // Exiting parts are still drawn while they fade; once gone, nothing is left to move.
-            if let Some((l, r)) = x_of(&rt, row, part) {
-                assert!((l - left).abs() <= 1.0 && (r - right).abs() <= 1.0, "{row}/{part} slid from {left}..{right} to {l}..{r}");
-            }
-        }
-        for (index, row) in rows.into_iter().enumerate() {
-            let (col, _) = part_of(&rt, row, "action-col").expect("the action column stays");
-            if let Some((mark, opacity)) = part_of(&rt, row, "granted-mark") {
-                let mark_end = mark[0] + mark[2];
-                let col_end = col[0] + col[2];
-                assert!((mark_end - col_end).abs() <= 1.0, "{row}'s check ends on the rail ({mark_end} vs {col_end})");
-                faded[index] |= opacity < 1.0;
-            }
-        }
-    }
-    assert!(faded.iter().all(|f| *f), "each check fades in rather than appearing whole");
-    rt.settle_all();
     rt.frame(TICK);
     for row in rows {
-        assert!(part_of(&rt, row, "granted-mark").is_some(), "{row} ends on ✓ Granted");
-        assert!(part_of(&rt, row, "pending-status").is_none(), "{row} has no pending status left");
-        assert!(part_of(&rt, row, "action-btn").is_none(), "{row} has nothing left to do");
+        let mark = whole(&rt, row, "granted-mark");
+        for part in ["granted-check", "granted-label"] {
+            whole(&rt, row, part);
+        }
+        assert!((right(mark) - rail).abs() <= 1.0, "{row}'s check ends on the rail");
+        gone(&rt, row, "pending-status");
+        gone(&rt, row, "action-btn");
+    }
+
+    rt.click("permissions-accessory");
+    assert!(rt.state.permissions.iter().all(|p| !p.is_granted()), "Reset takes them all back");
+    rt.frame(TICK);
+    for row in rows {
+        for part in ["pending-status", "status-label", "action-btn", "label"] {
+            whole(&rt, row, part);
+        }
+        gone(&rt, row, "granted-mark");
     }
 }
 

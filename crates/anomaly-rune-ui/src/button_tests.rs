@@ -59,7 +59,8 @@ fn the_primary_is_an_inverse_surface_never_a_muddy_grey() {
         let card = p.k.c.bg_base;
         let l = lightness(m.fill);
         if p.dark() {
-            assert!(l > 0.94, "dark primary reads luminous: L {l:.3}");
+            // Light enough to lead the view, matte enough never to glare off a dark window.
+            assert!((0.88..0.94).contains(&l), "dark primary reads as soft off-white: L {l:.3}");
         } else {
             assert!(l < 0.25, "light primary reads near-black: L {l:.3}");
         }
@@ -77,7 +78,7 @@ fn tones_take_the_exact_fills_they_were_drawn_with() {
         m.seen(p.k.c.bg_base).map(|c| c.hex())
     };
     let [dark, light] = paints();
-    assert_eq!(hex(dark, ButtonTone::Primary), ["#f0f0f2ff", "#ffffffff", "#e4e4e7ff"]);
+    assert_eq!(hex(dark, ButtonTone::Primary), ["#e4e4e7ff", "#efefefff", "#d6d6daff"]);
     assert_eq!(hex(light, ButtonTone::Primary), ["#1a1a1cff", "#2c2c30ff", "#111113ff"]);
     assert_eq!(hex(dark, ButtonTone::Neutral), ["#262628ff", "#2f2f32ff", "#212123ff"]);
     assert_eq!(hex(light, ButtonTone::Neutral), ["#ffffffff", "#f6f6f7ff", "#eeeeeeff"]);
@@ -131,6 +132,17 @@ fn every_rim_is_lit_from_above() {
             let seen = |rim: Color| lightness(rune_kit::over(rim, fill));
             assert!(seen(top) > seen(bottom), "dark {} {tone:?}: the top edge catches the light", p.dark());
         }
+    }
+}
+
+#[test]
+fn dark_rims_stay_quiet_and_nothing_glints() {
+    let [dark, _] = paints();
+    for tone in [ButtonTone::Primary, ButtonTone::Neutral] {
+        let m = tone.material(dark);
+        let (top, _) = m.rim.expect("a raised button has an edge");
+        assert!(top.a <= 0.25, "{tone:?}: a machined edge, never a glowing one ({})", top.a);
+        assert!(m.glint.is_none(), "{tone:?}: no catch-light stacked on the rim in dark");
     }
 }
 

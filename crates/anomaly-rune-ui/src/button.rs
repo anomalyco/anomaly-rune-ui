@@ -6,9 +6,11 @@
 //! ([`El::border_gradient`]) rather than an outer spread ring, so the edge is one crisp step at
 //! every corner. Each [`ButtonTone`] is a whole material in both appearances:
 //!
-//! - **Primary**: luminous off-white with deep ink in dark, rich near-black with white ink in
-//!   light. One per view, for the action the view exists to take.
-//! - **Neutral**: raised charcoal in dark, white paper in light. Everything else.
+//! - **Primary**: a soft, matte off-white with deep ink in dark (bright enough to lead, never
+//!   a glare), rich near-black with white ink in light. One per view, for the action the view
+//!   exists to take.
+//! - **Neutral**: raised charcoal with a quiet rim in dark, white paper in light. Everything
+//!   else.
 //! - **Danger**: a calm danger wash with a danger rim and danger ink, for a destructive action
 //!   that has already been asked about.
 //! - **Ghost** and **GhostMuted**: no surface until the pointer arrives.
@@ -29,9 +31,9 @@ use crate::motion;
 use crate::surface::RIM;
 use crate::theme::Paint;
 
-/// The primary surface and its ink as `(dark, light)` sRGB: luminous off-white with deep ink
+/// The primary surface and its ink as `(dark, light)` sRGB: a matte off-white with deep ink
 /// in dark, rich near-black with white ink in light.
-pub const PRIMARY_FILL: (u32, u32) = (0xf0f0f2, 0x1a1a1c);
+pub const PRIMARY_FILL: (u32, u32) = (0xe4e4e7, 0x1a1a1c);
 pub const PRIMARY_INK: (u32, u32) = (0x111111, 0xffffff);
 /// Opacity of a button that can't be pressed now.
 pub const DISABLED_ALPHA: f32 = 0.45;
@@ -65,9 +67,9 @@ impl ButtonTone {
         match (self, dark) {
             (Self::Primary, true) => ButtonMaterial {
                 fill: srgb(PRIMARY_FILL.0),
-                hover: srgb(0xffffff),
-                pressed: srgb(0xe4e4e7),
-                rim: Some((white.alpha(0.55), black.alpha(0.12))),
+                hover: srgb(0xefefef),
+                pressed: srgb(0xd6d6da),
+                rim: Some((white.alpha(0.25), black.alpha(0.08))),
                 glint: None,
                 contact: Some(black.alpha(0.36)),
                 ink: srgb(PRIMARY_INK.0),
@@ -89,8 +91,8 @@ impl ButtonTone {
                 fill: srgb(0x262628),
                 hover: srgb(0x2f2f32),
                 pressed: srgb(0x212123),
-                rim: Some((white.alpha(0.22), white.alpha(0.09))),
-                glint: Some(white.alpha(0.06)),
+                rim: Some((white.alpha(0.14), white.alpha(0.07))),
+                glint: None,
                 contact: Some(black.alpha(0.32)),
                 ink: c.text_base,
                 icon: c.icon_base,
@@ -161,7 +163,7 @@ fn wash_step(from: f32, to: f32) -> f32 {
 }
 
 /// A button tone's surface: its fill, the overlays that take it to its hovered and pressed
-/// fills, its top-lit rim, a dark-only catch-light, its contact shadow and its inks.
+/// fills, its top-lit rim, an optional catch-light, its contact shadow and its inks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonMaterial {
     pub fill: Color,

@@ -175,6 +175,9 @@ impl<S: 'static> CommandPalette<S> {
             .min_h(0.0)
             .clip_rounded(FRAME_RADIUS)
             .preserve_focus_on_press(true)
+            // Whole the frame it mounts: a plain fade here would play on its own under the
+            // motionless layer, so ⌘K would visibly flash in over a few frames.
+            .transition(motion::shortcut_overlay())
             .child(self.head(p, selected.and_then(|at| hits.get(at)).map(|h| row_key(&active_items[h.item].id))))
             .child(rule(p, "palette-rule-top"))
             .child(scroll)
@@ -377,7 +380,9 @@ impl<S: 'static> CommandPalette<S> {
     }
 
     /// Mounts the frame on `layer` over a light scrim, near the top of the window. A press
-    /// outside or Escape closes it. Both appear and leave in the same frame.
+    /// outside or Escape closes it. Both appear and leave in the same frame, whatever the
+    /// commit that opened it: the layer mounts everything it holds whole, and nothing in it
+    /// carries an exit fade.
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
         let dismiss = Rc::clone(&self.access);
         let focus_return = self.focus_return.clone();
@@ -391,7 +396,10 @@ impl<S: 'static> CommandPalette<S> {
                 .transition(motion::shortcut_overlay())
                 .a11y_hidden(),
         );
-        let mut modal_frame = frame.modal(true, move |s: &mut S| dismiss(s).close());
+        let mut modal_frame = frame.modal_tx(true, move |s: &mut S, tx: &mut Tx| {
+            dismiss(s).close();
+            tx.instant();
+        });
         if let Some(ret) = focus_return {
             modal_frame = modal_frame.focus_return(ret);
         }
@@ -405,6 +413,9 @@ impl<S: 'static> CommandPalette<S> {
                 .px(24.0)
                 .items_center()
                 .transition(motion::shortcut_overlay())
+                // Every row, heading and keycap lands whole too: a node new to an animated
+                // commit otherwise fades in on its own, even under a parent that doesn't.
+                .instant_entrances()
                 .child(modal_frame),
         );
     }

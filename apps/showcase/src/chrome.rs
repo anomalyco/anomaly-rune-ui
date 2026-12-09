@@ -70,6 +70,12 @@ fn identity(p: Paint) -> El {
         )
 }
 
+/// Quick Jump from the sidebar's pill: whole in the frame it's asked for, like ⌘K.
+fn open_palette(s: &mut Studio, tx: &mut Tx) {
+    s.palette.open();
+    tx.instant();
+}
+
 fn search_and_jump(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     if p.layout.compact_nav {
         return rune::el().key("sidebar-search-unused");
@@ -86,7 +92,7 @@ fn search_and_jump(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
         },
     )
     .placeholder("Filter…")
-    .quick_jump(&[PRIMARY, "K"], |s: &mut Studio, _tx| s.palette.open())
+    .quick_jump(&[PRIMARY, "K"], open_palette)
     .build(p, layer)
 }
 
@@ -107,7 +113,7 @@ fn search_and_jump_compact(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     )
     .placeholder("Filter settings…")
     .fluid(140.0, 240.0)
-    .quick_jump(&[PRIMARY, "K"], |s: &mut Studio, _tx| s.palette.open())
+    .quick_jump(&[PRIMARY, "K"], open_palette)
     .build(p, layer)
 }
 
@@ -148,7 +154,12 @@ pub fn density_control(p: Paint, current: DensityProfile, width: f32) -> Segment
     let tight = !control.labels_fit(p);
     control
         .compact(tight)
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.set_profile(DensityProfile::from_index(index)))
+        .on_pick(|s: &mut Studio, index, tx: &mut Tx| {
+            // The page re-lays out at its new metrics in one frame: gliding there would drag
+            // every half-point rim across fractional pixels, so the borders shimmer mid-way.
+            tx.instant();
+            s.set_profile(DensityProfile::from_index(index));
+        })
 }
 
 /// Light or Dark, keyed `key`; fills `width`, or fits its labels with `None`.

@@ -3,12 +3,12 @@
 //! Every elevated surface (the content panel, a card, a floating listbox, an overlay) is drawn
 //! the same way, so a window reads as one lit scene rather than a stack of unrelated boxes:
 //!
-//! - **A top-lit half-point rim.** A border whose colour runs from a brighter top edge to a
-//!   quieter bottom edge ([`El::border_gradient`]): the top catches the light, the sides ease
-//!   down, the bottom grounds the shape. In light mode the rim is a faint ink that deepens
-//!   toward the bottom, so the shape sits on the page instead of floating on a uniform line.
-//! - **A catch-light** (dark only, from [`SurfaceLevel::Panel`] up): a half-point inner glint
-//!   along the top edge, the way machined glass catches a ceiling light.
+//! - **A top-lit half-point rim.** A border whose colour runs from a slightly brighter top edge
+//!   to a quieter bottom edge ([`El::border_gradient`]): the top takes a little more light, the
+//!   sides ease down, the bottom grounds the shape. It stays understated in dark, a line you
+//!   notice only when you look for it, never a glowing edge. In light mode the rim is a faint
+//!   ink that deepens toward the bottom, so the shape sits on the page instead of floating on a
+//!   uniform line.
 //! - **Shadows that grow with height**: a tight contact line for every level, then a key and an
 //!   ambient fall as a surface rises toward the pointer.
 //! - **Frosted glass for what floats** ([`SurfaceLevel::Floating`] and [`SurfaceLevel::Overlay`]):
@@ -28,8 +28,8 @@ use rune::{Color, El, Shadow, TextStyle, row, text};
 use crate::color::{mix_srgb, srgb};
 use crate::theme::Paint;
 
-/// How high a surface sits above the window. Each step up brightens its rim, lifts its fill (in
-/// dark) and lengthens its shadow, all under the same overhead light.
+/// How high a surface sits above the window. Each step up firms its rim a little, lifts its fill
+/// (in dark) and lengthens its shadow, all under the same overhead light.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum SurfaceLevel {
     /// The content panel beside the sidebar: the page itself.
@@ -50,12 +50,12 @@ impl SurfaceLevel {
     /// overlay surfaces are frosted glass: a dense translucent tint over the blurred window
     /// ([`Self::backdrop_blur`]), a raised grey in dark and paper in light, denser for an
     /// overlay that holds a whole task (a modal, the palette) than for a list near the pointer.
-    /// In dark the overlay is the lightest ground in the window, with a breath of cool in its
-    /// grey, so a modal plainly floats above the panel behind it.
+    /// In dark the overlay is the lightest ground in the window, a calm charcoal with a breath
+    /// of cool in its grey: a step above the panel behind it, never a bright slab.
     pub fn fill(self, p: Paint) -> Color {
         match (self, p.dark()) {
-            (Self::Floating, true) => srgb(0x24_24_24).alpha(GLASS_FLOATING.0),
-            (Self::Overlay, true) => srgb(0x25_25_27).alpha(GLASS_OVERLAY.0),
+            (Self::Floating, true) => srgb(0x1c_1c_1e).alpha(GLASS_FLOATING.0),
+            (Self::Overlay, true) => srgb(0x1d_1d_1f).alpha(GLASS_OVERLAY.0),
             (Self::Floating, false) => Color::WHITE.alpha(GLASS_FLOATING.1),
             (Self::Overlay, false) => Color::WHITE.alpha(GLASS_OVERLAY.1),
             (Self::Panel | Self::Card, _) => p.k.c.bg_base,
@@ -74,21 +74,21 @@ impl SurfaceLevel {
         }
     }
 
-    /// The rim's `(top, bottom)` colours: brighter where the light lands.
+    /// The rim's `(top, bottom)` colours: a touch brighter where the light lands.
     pub fn rim(self, p: Paint) -> (Color, Color) {
         let (top, bottom) = if p.dark() {
             match self {
-                Self::Panel => (0.26, 0.11),
-                Self::Card => (0.18, 0.08),
-                Self::Floating => (0.26, 0.12),
-                Self::Overlay => (0.28, 0.13),
+                Self::Panel => (0.11, 0.08),
+                Self::Card => (0.09, 0.07),
+                Self::Floating => (0.14, 0.09),
+                Self::Overlay => (0.15, 0.10),
             }
         } else {
             match self {
-                Self::Panel => (0.07, 0.13),
-                Self::Card => (0.06, 0.12),
-                Self::Floating => (0.07, 0.14),
-                Self::Overlay => (0.08, 0.15),
+                Self::Panel => (0.07, 0.10),
+                Self::Card => (0.06, 0.09),
+                Self::Floating => (0.07, 0.12),
+                Self::Overlay => (0.08, 0.13),
             }
         };
         if p.dark() {
@@ -96,17 +96,6 @@ impl SurfaceLevel {
         } else {
             (Color::BLACK.alpha(top), Color::BLACK.alpha(bottom))
         }
-    }
-
-    /// The half-point catch-light along the top inner edge, in dark only (white on white
-    /// paper would only grey the edge).
-    pub fn catch_light(self, p: Paint) -> Option<Shadow> {
-        let alpha = match self {
-            Self::Card => return None,
-            Self::Panel | Self::Floating => 0.07,
-            Self::Overlay => 0.08,
-        };
-        p.dark().then(|| Shadow { y: 0.5, color: Color::WHITE.alpha(alpha), inset: true, ..Shadow::default() })
     }
 
     /// The level's drop shadows as `(y, blur, black alpha)`, farthest first: an ambient fall, a
@@ -131,8 +120,8 @@ pub const RIM: f32 = 0.5;
 /// The glass tint's opacity as `(dark, light)`: dense enough that the blurred window reads as a
 /// soft wash of colour, never as shapes competing with the words on top. An overlay is nearly
 /// solid: only a breath of the window's colour comes through.
-pub const GLASS_FLOATING: (f32, f32) = (0.92, 0.93);
-pub const GLASS_OVERLAY: (f32, f32) = (0.97, 0.97);
+pub const GLASS_FLOATING: (f32, f32) = (0.95, 0.93);
+pub const GLASS_OVERLAY: (f32, f32) = (0.98, 0.97);
 
 /// Where a pane header's hairline fades in as the body scrolls under it, in points of scroll:
 /// invisible at rest, whole once a row has slipped under the header.
@@ -160,16 +149,13 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     for &(y, blur, alpha) in level.drops(p) {
         el = el.box_shadow(Shadow { y, blur, color: Color::BLACK.alpha(alpha), ..Shadow::default() });
     }
-    match level.catch_light(p) {
-        Some(glint) => el.box_shadow(glint),
-        None => el,
-    }
+    el
 }
 
 /// A small control's top-lit rim (a field, a picker trigger): the card's light, a step quieter.
 pub fn control_rim(p: Paint) -> (Color, Color) {
     if p.dark() {
-        (Color::WHITE.alpha(0.16), Color::WHITE.alpha(0.07))
+        (Color::WHITE.alpha(0.12), Color::WHITE.alpha(0.06))
     } else {
         (Color::BLACK.alpha(0.09), Color::BLACK.alpha(0.17))
     }
