@@ -17,6 +17,50 @@ fn every_profile_keeps_its_rails_and_radii_in_order() {
 }
 
 #[test]
+fn tracking_tightens_as_type_grows_and_opens_at_micro_sizes() {
+    for dark in [false, true] {
+        let p = Paint::new(dark, DensityProfile::Utility, 2.0);
+        // Largest to smallest: each step is tracked no tighter than the one above it.
+        let ladder = [
+            ("headline", p.headline()),
+            ("display", p.display()),
+            ("title", p.title()),
+            ("label", p.label()),
+            ("row title", p.row_title()),
+            ("description", p.description()),
+            ("meta", p.meta()),
+            ("tag", p.tag()),
+        ];
+        for pair in ladder.windows(2) {
+            let ((big, a), (small, b)) = (pair[0], pair[1]);
+            assert!(a.size >= b.size, "{big} {} pt sits above {small} {} pt", a.size, b.size);
+            assert!(a.tracking <= b.tracking, "{big} {} tracked looser than {small} {}", a.tracking, b.tracking);
+        }
+        let shape = |s: TextStyle| (s.size, s.weight, s.line_height, s.tracking);
+        assert_eq!(shape(p.headline()), (22.0, 600.0, 28.0, -0.35));
+        assert_eq!(shape(p.display()), (18.0, 600.0, 24.0, -0.22));
+        assert_eq!((p.title().size, p.title().tracking), (14.0, -0.10));
+        assert_eq!((p.label().size, p.label().line_height, p.label().tracking), (13.0, 16.0, -0.04));
+        assert_eq!((p.row_title().size, p.row_title().tracking), (13.0, -0.04));
+        assert_eq!(shape(p.description()), (12.0, 440.0, 16.0, 0.0));
+        for micro in [p.meta(), p.tag()] {
+            assert_eq!((micro.size, micro.tracking), (11.0, 0.04), "11 pt labels breathe");
+        }
+        // Never so tight that letters touch: under 2% of the size even at the top.
+        assert!(p.headline().tracking / p.headline().size > -0.02);
+    }
+}
+
+#[test]
+fn controls_press_on_the_pop_springs() {
+    for dark in [false, true] {
+        let k = kit(dark, DensityProfile::Utility);
+        let pop = (motion::POP_PRESS.enter.into(), motion::POP_PRESS.exit.into());
+        assert_eq!(k.motion.press, Some(pop));
+    }
+}
+
+#[test]
 fn profiles_round_trip_through_their_index() {
     for profile in DensityProfile::ALL {
         assert_eq!(DensityProfile::from_index(profile.index()), profile);

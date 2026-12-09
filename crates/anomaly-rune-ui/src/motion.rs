@@ -12,8 +12,11 @@
 //!   (⌘K) has no motion at all.
 //! - **Reduce Motion.** Every constructor drops scale and travel for a crisp opacity-only fade
 //!   ([`REDUCED`]) when [`Paint::reduced_motion`] is set.
+//! - **Tactile.** A pressed control sinks to [`PRESS_SCALE`] at once and springs back without
+//!   overshoot ([`POP_PRESS`], [`tactile_press`]); a sliding selection's leading edge runs ahead
+//!   of its trailing one ([`LEAD`], [`TRAIL`]), so it stretches as it travels and settles whole.
 
-use rune::{Align, Effect, Side, Spring, SpringPair, Transition, Vec2};
+use rune::{Align, Effect, El, Side, Spring, SpringPair, Transition, Vec2};
 
 use crate::theme::Paint;
 
@@ -37,6 +40,29 @@ pub const POPOVER_TRAVEL: f32 = 4.0;
 /// Where along a side a start- or end-aligned popover grows from: close to the corner, not on
 /// it, so the scale reads as coming out of the trigger's body rather than its outer corner.
 const CORNER: f32 = 0.12;
+
+/// How far a pressed control sinks: enough to feel under the finger, never enough to read as a
+/// resize.
+pub const PRESS_SCALE: f32 = 0.97;
+/// A pressed control goes down in `0.14s` and springs back over `0.22s`, both critically damped.
+/// Unlike an overlay, the release is the slower half: the press answers the finger at once, and
+/// the return is the part the eye follows.
+pub const POP_PRESS: SpringPair = SpringPair::new(Spring::new(0.14, 0.0), Spring::new(0.22, 0.0));
+/// A sliding selection's leading edge (the one facing where it travels): `0.15s`.
+pub const LEAD: Spring = Spring::new(0.15, 0.0);
+/// A sliding selection's trailing edge: `0.22s`, so the shape stretches toward its target and
+/// gathers in behind itself, like a drop of liquid crossing a groove.
+pub const TRAIL: Spring = Spring::new(0.22, 0.0);
+
+/// Gives a pressable `el` the tactile press: it sinks to [`PRESS_SCALE`] on [`POP_PRESS`] while
+/// held. Paint-only (layout and hit testing keep the resting size), and left off entirely under
+/// Reduce Motion.
+pub fn tactile_press(el: El, p: Paint) -> El {
+    if p.reduced_motion {
+        return el;
+    }
+    el.press_scale(PRESS_SCALE).press_motion(POP_PRESS.enter, POP_PRESS.exit)
+}
 
 /// The Reduce Motion form of every transition here: a plain fade.
 fn reduced() -> Transition {
