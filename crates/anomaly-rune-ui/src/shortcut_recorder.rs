@@ -6,12 +6,12 @@
 
 use std::rc::Rc;
 
-use rune::{El, LiveRegion, Shadow, Shortcut, ShortcutError, Tx, col, row, text};
+use rune::{Color, El, LiveRegion, Shadow, Shortcut, ShortcutError, Tx, col, row, text};
 use rune_headless::shortcut::{ShortcutAccess, ShortcutChange, ShortcutValidate};
 pub use rune_headless::{ShortcutRecorderState, ShortcutRejection, shortcut_error_message, shortcut_rejection_message};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind};
 
-use crate::keycaps::{Held, KeySize, tray_held, tray_placeholder};
+use crate::keycaps::{Held, KEY_UP, KeySize, chord_text, held_caps, tray_empty, tray_held, well};
 use crate::theme::{KEYS, Paint, Tone};
 
 /// Where a recorder sits: `Inline` as a row's trailing control (its problem goes in the row's
@@ -114,7 +114,7 @@ impl Reserved {
     pub fn check(&self, next: Option<&Shortcut>) -> Result<(), ShortcutRejection> {
         match next.and_then(|chord| self.owner(chord).map(|owner| (chord, owner))) {
             Some((chord, owner)) => {
-                Err(ShortcutRejection::Message(format!("{} is used by {owner}.", chord.keycaps().concat())))
+                Err(ShortcutRejection::Message(format!("{} is used by {owner}.", chord_text(&chord.keycaps()))))
             }
             None => Ok(()),
         }
@@ -260,7 +260,7 @@ impl<S: 'static> ShortcutRecorder<S> {
             Rc::clone(&self.access),
         )
         .label_opt(self.label.clone())
-        .placeholders("Not set", "Type a shortcut")
+        .placeholders("Not set", "Press shortcut")
         .disabled(self.disabled)
         .on_validate(move |s: &mut S, next, tx| {
             let mut result = reserved.check(next);
@@ -284,6 +284,11 @@ impl<S: 'static> ShortcutRecorder<S> {
             })
         }))
         .build();
+        // The inline recorder's fill bleeds past the row's control rail so its tray sits on it.
+        let control = match self.layout {
+            RecorderLayout::Inline => control.mr(-KEYS.focus_pad),
+            RecorderLayout::Field => control,
+        };
 
         let current = self.state.shortcut().cloned();
         let mut actions = Vec::new();
@@ -307,19 +312,16 @@ impl<S: 'static> ShortcutRecorder<S> {
         }
         let line = row().key(format!("{}-line", self.key)).gap(6.0).center_y().children(actions).child(control);
         match (self.layout, phase.problem()) {
-            (RecorderLayout::Field, Some(message)) => col()
-                .key(format!("{}-field", self.key))
-                .gap(6.0)
-                .items_end()
-                .child(line)
-                .child(
+            (RecorderLayout::Field, Some(message)) => {
+                col().key(format!("{}-field", self.key)).gap(6.0).items_end().child(line).child(
                     text(message.to_owned())
                         .key("error")
                         .role("alert")
                         .font(p.description())
                         .color(p.tone(Tone::Danger))
                         .w(self.width),
-                ),
+                )
+            }
             _ => line,
         }
     }
@@ -368,8 +370,7 @@ fn commit<S: 'static>(
     change: &Option<ShortcutChange<S>>,
     next: Option<Shortcut>,
 ) -> impl Fn(&mut S, &mut Tx) + 'static {
-    let (access, reserved, validate, change) =
-        (Rc::clone(access), reserved.clone(), validate.clone(), change.clone());
+    let (access, reserved, validate, change) = (Rc::clone(access), reserved.clone(), validate.clone(), change.clone());
     move |s: &mut S, tx: &mut Tx| apply_commit(s, tx, &access, &reserved, &validate, &change, next.clone())
 }
 
@@ -405,79 +406,135 @@ pub fn held_keys(keys: &[String], down: bool) -> Vec<Held> {
         .collect()
 }
 
-fn keys_slot(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
+/// The words a recorder shows while it listens with nothing held, and in an empty slot.
+const PROMPT: &str = "Press shortcut…";
+const EMPTY: &str = "Record shortcut";
+
+/// The listening mark: a breathing accent dot, or a still danger dot on a refusal. It keeps one
+/// key and one place, so a refusal and the next try only change its colour.
+fn mark(p: Paint, phase: &RecorderPhase) -> Option<El> {
     match phase {
-        RecorderPhase::Idle { keys } if keys.is_empty() => tray_placeholder(p, "slot", size, "Not set"),
-        RecorderPhase::Idle { keys } | RecorderPhase::Refused { keys, .. } => {
-            tray_held(p, "tray", size, &held_keys(keys, false))
-        }
-        RecorderPhase::Listening { held } if held.is_empty() => row()
-            .key("slot")
-            .h(size.tray_h())
-            .px(8.0)
-            .gap(8.0)
-            .center()
-            .child(p.pulsing_dot(Tone::Accent))
-            .child(text("Type a shortcut…").key("prompt").font(p.strong()).color(p.accent())),
-        // Held modifiers sink into the tray as they would on the keyboard.
-        RecorderPhase::Listening { held } => tray_held(p, "tray", size, &held_keys(held, true)),
+        RecorderPhase::Idle { .. } => None,
+        RecorderPhase::Listening { .. } => Some(p.pulsing_dot(Tone::Accent).key("mark")),
+        RecorderPhase::Refused { .. } => Some(p.dot(Tone::Danger).key("mark")),
     }
 }
 
-/// A one-point ring that never moves the layout.
-fn ring(color: rune::Color) -> Shadow {
-    Shadow { spread: 1.0, color, ..Shadow::default() }
+fn prompt(p: Paint) -> El {
+    text(PROMPT).key("prompt").font(p.strong()).color(p.accent())
+}
+
+/// The keys a phase shows, if any: the committed or refused chord at rest, or what is held now.
+fn shown_keys(phase: &RecorderPhase) -> Option<Vec<Held>> {
+    match phase {
+        RecorderPhase::Idle { keys } | RecorderPhase::Refused { keys, .. } if !keys.is_empty() => {
+            Some(held_keys(keys, false))
+        }
+        // Held modifiers sink into the tray as they would on the keyboard.
+        RecorderPhase::Listening { held } if !held.is_empty() => Some(held_keys(held, true)),
+        _ => None,
+    }
+}
+
+/// The ring a recorder wears while it listens or refuses: a one-point line and a soft halo
+/// outside it. At rest both are clear, so every state change is a colour spring and never moves
+/// the layout.
+fn rings(p: Paint, phase: &RecorderPhase) -> [Shadow; 2] {
+    let k = p.k;
+    let c = &k.c;
+    let (line, halo) = match phase {
+        RecorderPhase::Idle { .. } => (Color::TRANSPARENT, Color::TRANSPARENT),
+        RecorderPhase::Listening { .. } => (c.border_focus, k.alpha(c.border_focus, 0.22)),
+        RecorderPhase::Refused { .. } => (c.danger.border, k.alpha(c.danger.border, 0.2)),
+    };
+    [Shadow { spread: 1.0, color: line, ..Shadow::default() }, Shadow { spread: 3.5, color: halo, ..Shadow::default() }]
+}
+
+/// Clear space beside a mark or a line of copy at the recorder's rounded end, equal to the
+/// space above and below the mark, so it sits concentric with the end cap.
+fn lead(p: Paint, size: KeySize) -> f32 {
+    (size.tray_h() - p.m.dot) / 2.0
 }
 
 fn inline_face(p: Paint, phase: &RecorderPhase, size: KeySize) -> El {
-    let c = &p.k.c;
-    let face = row()
+    let k = p.k;
+    let c = &k.c;
+    let slot = match (phase, shown_keys(phase)) {
+        (_, Some(keys)) => tray_held(p, "tray", size, &keys),
+        (RecorderPhase::Idle { .. }, None) => tray_empty(p, "slot", size, EMPTY),
+        (_, None) => row().key("slot").h(size.tray_h()).pr(lead(p, size)).center_y().child(prompt(p)),
+    };
+    let marked = mark(p, phase);
+    let mut face = row()
         .key("face")
         .padding(KEYS.focus_pad)
+        .gap(8.0)
         .center_y()
         .radius(size.button_radius())
         .continuous_corners()
-        .focus_ring(2.0, 0.0, c.border_focus)
-        .child(keys_slot(p, phase, size));
+        .focus_ring(2.0, 0.0, c.border_focus);
+    if marked.is_some() {
+        face = face.pl(lead(p, size) + KEYS.focus_pad);
+    }
+    let [line, halo] = rings(p, phase);
+    let face = face.children(marked).child(slot).box_shadow(line).box_shadow(halo).motion(KEY_UP);
     match phase {
         RecorderPhase::Idle { .. } => face.hover(c.hover).press(c.pressed),
-        RecorderPhase::Listening { .. } => face.fill(c.layer_02).box_shadow(ring(c.border_focus)),
-        RecorderPhase::Refused { .. } => face.fill(c.danger.bg).box_shadow(ring(c.danger.border)),
+        RecorderPhase::Listening { .. } => face.fill(k.alpha(c.border_focus, 0.07)),
+        RecorderPhase::Refused { .. } => face.fill(k.alpha(c.danger.border, 0.08)),
     }
 }
 
+/// The field is one long well: its keys rest in it as in a tray, concentric with its corners,
+/// and its hint sits at the far end.
 fn field_face(p: Paint, phase: &RecorderPhase, size: KeySize, width: f32) -> El {
     let k = p.k;
-    let c = &k.c;
+    let keys = shown_keys(phase);
+    let marked = mark(p, phase);
+    let inset = KEYS.tray_pad + KEYS.focus_pad;
+    let start = if keys.is_some() && marked.is_none() { inset } else { lead(p, size) + KEYS.focus_pad };
+    let body = match (keys, phase) {
+        (Some(keys), _) => {
+            row().key("keys").gap(KEYS.gap).center_y().motion(KEY_UP).children(held_caps(p, size, &keys))
+        }
+        (None, RecorderPhase::Idle { .. }) => {
+            row().key("keys").child(text(EMPTY).key("empty").font(p.description()).color(p.muted()))
+        }
+        (None, _) => row().key("keys").child(prompt(p)),
+    };
     let trailing = match phase {
         RecorderPhase::Idle { .. } => text("Record").key("hint").font(p.meta()).color(p.faint()),
         _ => Keybind::new(&["esc"]).build(k).key("hint"),
     };
-    let mut field = row()
+    let lead_group = row().key("lead").gap(8.0).center_y().children(marked).child(body);
+    let [line, halo] = rings(p, phase);
+    let radius = size.button_radius();
+    // The ring hangs outside the well, which clips its keys.
+    let well = well(
+        p,
+        row()
+            .key("well")
+            .w_full()
+            .h(size.tray_h() + 2.0 * KEYS.focus_pad)
+            .pl(start)
+            .pr(lead(p, size) + KEYS.focus_pad)
+            .gap(8.0)
+            .center_y()
+            .justify_between(),
+        radius,
+    )
+    .child(lead_group)
+    .child(trailing.a11y_hidden());
+    row()
         .key("face")
         .w(width)
-        .h(size.tray_h() + 2.0 * KEYS.focus_pad)
-        .pl(KEYS.focus_pad)
-        .pr(10.0)
-        .gap(8.0)
-        .center_y()
-        .justify_between()
-        .radius(size.button_radius())
+        .radius(radius)
         .continuous_corners()
-        .fill(c.bg_base)
-        .focus_ring(2.0, 0.0, c.border_focus)
-        .child(keys_slot(p, phase, size))
-        .child(trailing.a11y_hidden());
-    for shadow in k.shadow_layers(k.elevation.input()) {
-        field = field.box_shadow(shadow);
-    }
-    match phase {
-        RecorderPhase::Idle { .. } => field.hover(c.hover),
-        RecorderPhase::Listening { .. } => field.box_shadow(ring(c.border_focus)),
-        RecorderPhase::Refused { .. } => field.box_shadow(ring(c.danger.border)),
-    }
+        .focus_ring(2.0, 0.0, k.c.border_focus)
+        .box_shadow(line)
+        .box_shadow(halo)
+        .child(well)
 }
-
 #[cfg(test)]
 #[path = "shortcut_recorder_tests.rs"]
 mod tests;
