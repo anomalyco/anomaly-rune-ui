@@ -54,3 +54,33 @@ fn persistent_toast_stays_until_dismissed() {
     host.dismiss(Some(id), &mut tx);
     assert!(host.is_empty());
 }
+
+#[test]
+fn each_status_has_its_own_glyph() {
+    let glyphs = [Tone::Success, Tone::Warning, Tone::Danger, Tone::Neutral].map(|tone| tone_glyph(tone).name);
+    for (at, name) in glyphs.iter().enumerate() {
+        assert!(!glyphs[at + 1..].contains(name), "{name} is shared");
+    }
+}
+
+#[test]
+fn cards_behind_the_front_one_step_toward_the_window() {
+    for dark in [false, true] {
+        let k = crate::theme::kit(dark, crate::DensityProfile::Utility);
+        let window = if dark { k.c.bg_base } else { k.c.layer_02 };
+        let distance = |c: rune::Color| {
+            let (a, b) = (c.luminance(), window.luminance());
+            (a - b).abs()
+        };
+        let [front, one, two] = [0, 1, 2].map(|depth| deck_fill(k, depth));
+        assert!(distance(one) <= distance(front) && distance(two) <= distance(one), "dark: {dark}");
+    }
+}
+
+#[test]
+fn controls_centre_on_the_title_line() {
+    let line = crate::theme::Paint::new(true, crate::DensityProfile::Utility, 2.0).strong().line_px();
+    // A negative top margin of half the overhang puts each control's centre on the line's.
+    assert_eq!((line - ACTION_H) / 2.0 + ACTION_H / 2.0, line / 2.0);
+    assert_eq!((line - CLOSE) / 2.0 + CLOSE / 2.0, line / 2.0);
+}

@@ -6,19 +6,17 @@
 use std::rc::Rc;
 
 use rune::{
-    Cx, Drag, Edge, El, LiveRegion, Phase, Spring, Transition, Tx, col, el, icon, row, text,
+    Color, Cx, Drag, Edge, El, Icon, LiveRegion, Phase, Shadow, Spring, TextStyle, Transition, Tx, col, el,
+    icon, row, text,
 };
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, ToastEffect, ToastEvent,
-    ToastPage, ToastStack,
-};
+use rune_kit::{Kit, ToastEffect, ToastEvent, ToastPage, ToastStack, glyphs};
 
 use crate::theme::{Paint, Tone};
 
 /// Default auto-dismiss duration in seconds.
 pub const DEFAULT_DURATION: f64 = 4.0;
 /// Toast card width in points.
-pub const TOAST_WIDTH: f32 = 340.0;
+pub const TOAST_WIDTH: f32 = 356.0;
 /// Fallback height for frame 0 before Rune reports a toast's measured layout size.
 const FALLBACK_HEIGHT: f32 = 54.0;
 /// Duration of the subtle repeat-pulse bump when the front toast is triggered again.
@@ -27,6 +25,14 @@ const PULSE_SECS: f64 = 0.22;
 const STACK_SPRING: Spring = Spring::new(0.28, 0.0);
 /// Spring for the repeat-pulse bump.
 const PULSE_SPRING: Spring = Spring::new(0.16, 0.15);
+/// The status glyph, on the title's first line.
+const ICON: f32 = 16.0;
+/// The action pill and the close button share one corner.
+const ACTION_H: f32 = 24.0;
+const CLOSE: f32 = 20.0;
+const CLOSE_GLYPH: f32 = 14.0;
+const CONTROL_RADIUS: f32 = 6.0;
+const ACTION_LABEL: TextStyle = TextStyle::new(12.0, 530.0).lh(16.0);
 
 /// An inline action button on a [`Toast`] (for example `"Undo"`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -319,15 +325,9 @@ impl<S: 'static> ToastOverlay<S> {
             }
             let pulsing = !p.reduced_motion && self.host.is_pulsing(entry.id);
             let scale = if pulsing { placement.scale * 1.028 } else { placement.scale };
-            let card = build_card(
-                p,
-                entry.id,
-                &entry.options,
-                placement.content,
-                placement.index > 0 && !self.host.is_expanded(),
-                &self.access,
-                &self.on_action,
-            );
+            let depth = if self.host.is_expanded() { 0 } else { placement.index };
+            let card =
+                build_card(p, entry.id, &entry.options, placement.content, depth, &self.access, &self.on_action);
             let mut slot = col()
                 .key(format!("toast-slot-{}", entry.id))
                 .w(TOAST_WIDTH)
@@ -340,7 +340,7 @@ impl<S: 'static> ToastOverlay<S> {
                 .transition(Transition::move_edge(Edge::Bottom))
                 .child(card);
             if !self.host.is_expanded() && placement.index > 0 {
-                slot = slot.h(placement.height).clip_rounded(p.m.radii.lg);
+                slot = slot.h(placement.height).clip_rounded(radius(p));
             }
             cards.push(slot);
         }
@@ -381,60 +381,81 @@ fn build_card<S: 'static>(
     id: u64,
     toast: &Toast,
     show_content: bool,
-    recessed: bool,
+    depth: usize,
     access: &HostAccess<S>,
     on_action: &Option<ActionHandler<S>>,
 ) -> El {
     let k = p.k;
-    let c = &k.c;
     let role = if toast.tone == Tone::Danger { "alert" } else { "status" };
+    let title_style = p.strong();
+    let line = title_style.line_px();
     let mut copy = col()
         .key("copy")
         .grow(1.0)
         .shrink()
+        .min_w(0.0)
         .gap(2.0)
-        .child(text(toast.title.clone()).key("title").font(p.strong()).color(p.text()).wrap());
+        .child(text(toast.title.clone()).key("title").font(title_style).color(p.text()).wrap());
     if let Some(ref desc) = toast.description {
         copy = copy.child(text(desc.clone()).key("desc").font(p.description()).color(p.muted()).wrap());
     }
+
+    // The mark sits on the title's first line, not the middle of a two-line block.
+    let mark = el()
+        .key("tone")
+        .size(ICON, line)
+        .center()
+        .child(icon(tone_glyph(toast.tone), ICON).key("glyph").color(tone_ink(p, toast.tone)))
+        .a11y_hidden();
 
     let action_el = toast.action.as_ref().map(|act| {
         let acc = Rc::clone(access);
         let handler = on_action.clone();
         let action_id = act.id.clone();
-        Button::new(act.label.clone())
-            .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Small)
+        row()
+            .key("action")
+            .role("button")
+            .label(act.label.clone())
+            .h(ACTION_H)
+            // Centred on the title's line, which is shorter than the pill.
+            .mt((line - ACTION_H) / 2.0)
+            .px(10.0)
+            .center()
+            .radius(CONTROL_RADIUS)
+            .continuous_corners()
+            .fill(tint(k, 0.08, 0.05))
+            .hover(tint(k, 0.14, 0.09))
+            .box_shadow(rim(k, 0.06, 0.08, true))
+            .focusable(true)
+            .focus_ring(2.0, 1.0, k.c.border_focus)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 if let Some(ref cb) = handler {
                     cb(s, id, &action_id, tx);
                 }
                 acc(s).dismiss(Some(id), tx);
             })
-            .build(k)
-            .key("action")
+            .child(text(act.label.clone()).font(ACTION_LABEL).color(p.text()).a11y_hidden())
     });
 
     let close_el = toast.closable.then(|| {
         let acc = Rc::clone(access);
-        IconButton::new(k.glyph.close)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .label("Dismiss notification")
-            .on_press_tx(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
-            .build(k)
+        row()
             .key("close")
+            .role("button")
+            .label("Dismiss notification")
+            .size(CLOSE, CLOSE)
+            .mt((line - CLOSE) / 2.0)
+            // Its glyph, not its hit area, lines up with the card's inset.
+            .mr(-(CLOSE - CLOSE_GLYPH) / 2.0)
+            .center()
+            .radius(CONTROL_RADIUS)
+            .continuous_corners()
+            .hover(tint(k, 0.08, 0.06))
+            .focusable(true)
+            .focus_ring(2.0, 0.0, k.c.border_focus)
+            .on_press_tx(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
+            .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden())
     });
-
-    let lead_dot = el()
-        .key("tone-wrap")
-        .h(20.0)
-        .center()
-        .child(match toast.tone {
-            Tone::Success => icon(k.glyph.check, 14.0).key("glyph").color(p.tone_mark(Tone::Success)),
-            Tone::Danger | Tone::Warning | Tone::Accent | Tone::Neutral | Tone::Muted => p.dot(toast.tone),
-        })
-        .a11y_hidden();
 
     let inner = row()
         .key("inner")
@@ -442,7 +463,7 @@ fn build_card<S: 'static>(
         .gap(10.0)
         .items_start()
         .opacity(if show_content { 1.0 } else { 0.0 })
-        .child(lead_dot)
+        .child(mark)
         .child(copy)
         .children(action_el)
         .children(close_el);
@@ -454,17 +475,79 @@ fn build_card<S: 'static>(
         .w(TOAST_WIDTH)
         .px(14.0)
         .py(12.0)
-        .radius(p.m.radii.lg)
+        .radius(radius(p))
         .continuous_corners()
-        .fill(if recessed { c.layer_02 } else { c.surface_raised })
-        .border(p.hair.max(0.5), c.border_base)
+        .fill(deck_fill(k, depth))
         .child(inner);
     if let Some(ref desc) = toast.description {
         card = card.description(desc.clone());
     }
-    k.elevate(card, &k.elevation.floating)
+    lift(k, card, depth)
 }
 
+/// A card's corner: the density's largest, so cards read as their own objects.
+fn radius(p: Paint) -> f32 {
+    p.m.radii.xl
+}
+
+/// The deck's grounds, front to back. Cards behind step toward the window they sit over, so the
+/// stack recedes rather than muddies.
+fn deck_fill(k: &Kit, depth: usize) -> Color {
+    let c = &k.c;
+    let front = if k.dark { c.surface_raised } else { c.bg_base };
+    match (depth, k.dark) {
+        (0, _) => front,
+        (1, false) => c.layer_01,
+        (_, false) => c.layer_02,
+        (1, true) => front.mix(c.bg_base, 0.4),
+        (_, true) => front.mix(c.bg_base, 0.7),
+    }
+}
+
+/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
+fn tint(k: &Kit, dark: f32, light: f32) -> Color {
+    if k.dark { k.light(dark) } else { k.dark_a(light) }
+}
+
+/// A half-point ring: outside the shape, or inside it when `inset`.
+fn rim(k: &Kit, dark: f32, light: f32, inset: bool) -> Shadow {
+    Shadow { spread: 0.5, color: tint(k, dark, light), inset, ..Shadow::default() }
+}
+
+/// A card's depth: an ambient fall and a contact line under the front card (softer behind it),
+/// a luminous half-point rim inside the edge so a clipped card keeps it, and in dark a
+/// catch-light along the top.
+fn lift(k: &Kit, card: El, depth: usize) -> El {
+    let (ambient, contact) = if k.dark { (0.36, 0.42) } else { (0.08, 0.06) };
+    let soften = if depth == 0 { 1.0 } else { 0.5 };
+    let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a * soften), ..Shadow::default() };
+    let card = card
+        .box_shadow(cast(10.0, 28.0, ambient))
+        .box_shadow(cast(1.0, 3.0, contact))
+        .box_shadow(rim(k, 0.12, 0.08, true));
+    if k.dark {
+        card.box_shadow(Shadow { y: 0.5, color: k.light(0.05), inset: true, ..Shadow::default() })
+    } else {
+        card
+    }
+}
+
+/// One semantic glyph per tone, all from one stroked family.
+fn tone_glyph(tone: Tone) -> &'static Icon {
+    match tone {
+        Tone::Success => &glyphs::CIRCLE_CHECK,
+        Tone::Warning => &glyphs::WARNING,
+        Tone::Danger => &glyphs::CIRCLE_X,
+        Tone::Accent | Tone::Neutral | Tone::Muted => &glyphs::INFO,
+    }
+}
+
+fn tone_ink(p: Paint, tone: Tone) -> Color {
+    match tone {
+        Tone::Neutral => p.k.c.icon_muted,
+        other => p.tone_mark(other),
+    }
+}
 #[cfg(test)]
 #[path = "toast_tests.rs"]
 mod tests;
