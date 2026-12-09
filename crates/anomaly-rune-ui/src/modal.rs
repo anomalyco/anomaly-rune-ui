@@ -1,14 +1,17 @@
 //! The one modal shell. A modal is a small page: its cards sit at the page's card edge, its title
 //! on the text rail and its footer's buttons end on the control rail. The footer's default button
 //! closes it, as do Escape and (for non-alert modals) a press outside; a reference sheet can also
-//! carry a close button beside its title ([`ModalPanel::close_button`]). It is lifted the way the
-//! command palette is: a luminous half-point rim over an ambient, a key and a contact shadow.
+//! carry a close button beside its title ([`ModalPanel::close_button`]). It is an
+//! [`SurfaceLevel::Overlay`] surface, lit like the command palette and toasts, and it grows in
+//! from its centre over a fading scrim ([`motion::modal_panel`], [`motion::modal_scrim`]).
 
-use rune::{Color, El, ScrollSpec, Shadow, SpringPair, Transition, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Color, El, ScrollSpec, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Dialog;
 use rune_kit::Kit;
 
+use crate::motion;
 use crate::settings::SidebarState;
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint};
 
 /// How far a modal's scrolling body reaches past its cards on every side. A scroll area clips to
@@ -25,29 +28,6 @@ const CLOSE_INK: f32 = 8.0;
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }
-}
-
-/// The modal's ground: the page's surface in light, the raised surface in dark so it reads as
-/// nearer than the dimmed window under it.
-fn surface(k: &Kit) -> Color {
-    if k.dark { k.c.surface_raised } else { k.c.bg_base }
-}
-
-/// The modal's depth: a wide ambient fall, a nearer key shadow and a tight contact line, then a
-/// luminous half-point rim, and in dark a catch-light along the top inner edge.
-fn lift(k: &Kit, panel: El) -> El {
-    let (ambient, key, contact) = if k.dark { (0.42, 0.32, 0.5) } else { (0.14, 0.1, 0.06) };
-    let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a), ..Shadow::default() };
-    let panel = panel
-        .box_shadow(cast(28.0, 64.0, ambient))
-        .box_shadow(cast(10.0, 24.0, key))
-        .box_shadow(cast(1.0, 2.0, contact))
-        .box_shadow(Shadow { spread: 0.5, color: tint(k, 0.16, 0.1), ..Shadow::default() });
-    if k.dark {
-        panel.box_shadow(Shadow { y: 0.5, color: k.light(0.06), inset: true, ..Shadow::default() })
-    } else {
-        panel
-    }
 }
 
 /// What a modal's scrim covers.
@@ -190,8 +170,8 @@ impl ModalPanel {
             .gap(MODAL.gap)
             .radius(m.radii.xl)
             .continuous_corners()
-            // Its rim and lift come from the sheet that mounts it.
-            .fill(surface(p.k))
+            // Its rim and shadows come from the sheet that mounts it.
+            .fill(SurfaceLevel::Overlay.fill(p))
             // Keep focused controls active when clicking empty panel space (with tx.live_only()).
             .child(Dialog::focus_shield())
             .child(heading)
@@ -302,9 +282,8 @@ impl ModalSheet {
     }
 
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
-        let panel = lift(p.k, self.panel);
-        let springs = SpringPair::new(p.k.motion.overlay, p.k.motion.overlay);
         let m = p.m;
+        let panel = surface::apply(self.panel, p, SurfaceLevel::Overlay, m.radii.xl);
         // When the shell has collapsed its sidebar (< 800 pt), ContentInset spans the full window
         // so there is never an un-scrimmed phantom sidebar strip on the left.
         let scoped = self.bounds == ScrimBounds::ContentInset && !p.layout.compact_nav;
@@ -323,7 +302,7 @@ impl ModalSheet {
                 .radius(radius)
                 .continuous_corners()
                 .fill(p.k.c.scrim)
-                .transition(Transition::opacity().springs(springs))
+                .transition(motion::modal_scrim(p))
                 .a11y_hidden(),
         );
 
@@ -339,12 +318,16 @@ impl ModalSheet {
             modal_panel = modal_panel.focus_return(ret);
         }
 
+        // The layer is what mounts and unmounts, and a removed subtree leaves on its root's
+        // transition, so the panel's motion lives here. Even padding and `center()` put the
+        // panel's centre on the layer's, so scaling the layer about its centre (0.5, 0.5) grows
+        // and shrinks the panel about its own.
         layer.push(
             pin(col().key(format!("{}-layer", self.key)))
                 .role("none")
                 .padding(MODAL.margin)
                 .center()
-                .transition(Transition::scale(0.96).springs(springs))
+                .transition(motion::modal_panel(p))
                 .child(modal_panel),
         );
     }

@@ -237,3 +237,23 @@ fn only_a_list_taller_than_the_frame_fades_at_its_foot() {
     assert!(list_height(16, 4) > ROWS_MAX_H);
     assert_eq!(list_height(1, 0), 2.0 * PAD + ROW_H);
 }
+
+#[test]
+fn the_frame_builds_lit_in_both_appearances_and_under_reduce_motion() {
+    for (dark, reduced) in [(false, false), (true, false), (true, true)] {
+        let mut state = PaletteState::default();
+        state.open();
+        let p = crate::theme::Paint::new(dark, crate::DensityProfile::Utility, 2.0).with_reduced_motion(reduced);
+        let mut layer = Vec::new();
+        CommandPalette::new(&state, items(), |s: &mut PaletteState| s, |_: &mut PaletteState, _: &str, _: &mut rune::Tx| {})
+            .mount(p, &mut layer);
+        assert_eq!(layer.len(), 2, "dark: {dark}, reduced: {reduced}");
+    }
+}
+
+#[test]
+fn the_palette_has_no_motion_either_way() {
+    let t = crate::motion::shortcut_overlay();
+    assert_eq!(t.springs, rune::SpringPair::NONE);
+    assert_eq!(t.insertion, t.removal);
+}

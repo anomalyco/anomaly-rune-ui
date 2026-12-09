@@ -2,16 +2,17 @@
 //!
 //! Combines cleanly with a compact `⌘K` Quick Jump trigger on one tidy head row in the sidebar
 //! (or compact top bar), reusing [`crate::palette::rank`] and [`crate::palette::highlight`].
+//! The field is cut from the same mold as a picker's field (a top-lit control rim), and its
+//! results float on a [`SurfaceLevel::Floating`] surface that grows out of it like a picker's list.
 
 use std::rc::Rc;
 
-use rune::{
-    Align, Color, El, Key, KeyEvent, Shadow, Side, SpringPair, TextEdit, TextStyle, Transition, Tx, TxHandler, col,
-    rich, row, text,
-};
+use rune::{Align, Color, El, Key, KeyEvent, Shadow, Side, TextEdit, TextStyle, Tx, TxHandler, col, rich, row, text};
 use rune_kit::{Kit, TextInput};
 
+use crate::motion;
 use crate::palette::{highlight, rank};
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
 
 /// How long a jumped-to settings row holds its subtle accent arrival tint (seconds on `Tx::clock`).
@@ -202,9 +203,27 @@ const CAP_H: f32 = 18.0;
 const CAP_FONT: f32 = 10.5;
 const CAP_RADIUS: f32 = 4.0;
 
+/// Where the results open: below the field, from its leading edge.
+const RESULTS_SIDE: Side = Side::Bottom;
+const RESULTS_ALIGN: Align = Align::Start;
+
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }
+}
+
+/// The field's shell, as a picker's field draws it: `(fill, contact shadow)`. At rest it is a
+/// faint wash in dark and paper in light; with its results open it lights a step, as an open
+/// picker does.
+fn shell(p: Paint, open: bool) -> (Color, Color) {
+    let c = &p.k.c;
+    let fill = match (p.dark(), open) {
+        (true, false) => Color::WHITE.alpha(0.04),
+        (true, true) => Color::WHITE.alpha(0.07),
+        (false, false) => c.bg_base,
+        (false, true) => rune_kit::over(c.hover, c.bg_base),
+    };
+    (fill, Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 }))
 }
 
 /// Miniature keycaps for a shortcut hint: one square-or-wider cap per key on a quiet
@@ -391,6 +410,8 @@ impl<S: 'static> SettingsSearch<S> {
         let bar_h = p.m.row_h_compact + 2.0;
         let end = (bar_h - CAP_H - 4.0) / 2.0;
 
+        let (fill, contact) = shell(p, active);
+        let (top, bottom) = surface::control_rim(p);
         let mut bar = row()
             .key(self.key.clone())
             .h(bar_h)
@@ -399,19 +420,22 @@ impl<S: 'static> SettingsSearch<S> {
             .center_y()
             .radius(p.m.radii.md)
             .continuous_corners()
-            .fill(c.bg_base)
-            .border(p.hair.max(0.5), if active { c.border_focus } else { c.border_weak })
+            .fill(fill)
+            .shadow(1.0, 2.0, contact)
             .child(input)
             .children(quick);
+        // Searching, the rim turns to the focus colour all round; at rest it takes the light.
+        bar = if active {
+            bar.border(p.hair.max(surface::RIM), c.border_focus)
+        } else {
+            bar.border_gradient(surface::RIM, top, bottom)
+        };
         bar = match self.width {
             Width::Fill => bar.w_full(),
             Width::Fixed(w) => bar.w(w),
             // Starts at `max` and gives way to its neighbours down to `min`.
             Width::Fluid { min, max } => bar.w(max).shrink().min_w(min),
         };
-        for shadow in k.shadow_layers(&k.elevation.button_neutral) {
-            bar = bar.box_shadow(shadow);
-        }
 
         if active {
             let mut list = col()
@@ -421,10 +445,6 @@ impl<S: 'static> SettingsSearch<S> {
                 .w(280.0)
                 .padding(4.0)
                 .gap(2.0)
-                .radius(p.m.radii.lg)
-                .continuous_corners()
-                .fill(c.surface_raised)
-                .border(p.hair.max(0.5), c.border_weak)
                 .preserve_focus_on_press(true);
             if hits.is_empty() {
                 list = list.child(
@@ -483,15 +503,13 @@ impl<S: 'static> SettingsSearch<S> {
                 }
             }
             let esc_acc = Rc::clone(&self.access);
-            let springs = SpringPair::new(k.motion.overlay, k.motion.overlay);
-            let popup = k
-                .elevate(list, &k.elevation.overlay)
-                .anchored(self.key.clone(), Side::Bottom, Align::Start, 4.0)
+            let popup = surface::apply(list, p, SurfaceLevel::Floating, p.m.radii.lg)
+                .anchored(self.key.clone(), RESULTS_SIDE, RESULTS_ALIGN, 4.0)
                 .on_escape(move |s: &mut S, tx: &mut Tx| {
                     esc_acc(s).clear();
                     tx.local_only();
                 })
-                .transition(Transition::opacity().springs(springs));
+                .transition(motion::popover(p, RESULTS_SIDE, RESULTS_ALIGN));
             layer.push(popup);
         }
 

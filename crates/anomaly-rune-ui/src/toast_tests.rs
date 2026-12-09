@@ -63,17 +63,51 @@ fn each_status_has_its_own_glyph() {
     }
 }
 
+fn paint(dark: bool) -> Paint {
+    Paint::new(dark, crate::DensityProfile::Utility, 2.0)
+}
+
 #[test]
 fn cards_behind_the_front_one_step_toward_the_window() {
     for dark in [false, true] {
-        let k = crate::theme::kit(dark, crate::DensityProfile::Utility);
-        let window = if dark { k.c.bg_base } else { k.c.layer_02 };
+        let p = paint(dark);
+        let window = if dark { p.k.c.bg_base } else { p.k.c.layer_02 };
         let distance = |c: rune::Color| {
             let (a, b) = (c.luminance(), window.luminance());
             (a - b).abs()
         };
-        let [front, one, two] = [0, 1, 2].map(|depth| deck_fill(k, depth));
+        let [front, one, two] = [0, 1, 2].map(|depth| deck_fill(p, depth));
         assert!(distance(one) <= distance(front) && distance(two) <= distance(one), "dark: {dark}");
+    }
+}
+
+#[test]
+fn the_front_card_stands_on_the_overlay_ground() {
+    for dark in [false, true] {
+        assert_eq!(deck_fill(paint(dark), 0), SurfaceLevel::Overlay.fill(paint(dark)), "dark: {dark}");
+    }
+}
+
+#[test]
+fn cards_rise_from_the_bottom_edge_on_settle_and_leave_faster() {
+    let t = presence(paint(true));
+    assert_eq!(t.springs, motion::SETTLE);
+    assert!(t.springs.exit.duration < t.springs.enter.duration);
+    assert!(t.insertion.offset_fraction.y > 0.0, "enters from below");
+    assert_eq!(t.insertion.offset_fraction.x, 0.0);
+    assert_eq!(t.insertion.opacity, 0.0, "and fades in as it rises");
+    assert_eq!(t.removal.offset_fraction, t.insertion.offset_fraction, "leaves the way it came");
+}
+
+#[test]
+fn reduce_motion_fades_cards_in_place() {
+    let t = presence(paint(true).with_reduced_motion(true));
+    assert_eq!(t.springs, motion::REDUCED);
+    for effect in [t.insertion, t.removal] {
+        assert_eq!(effect.offset_fraction, rune::Vec2::new(0.0, 0.0));
+        assert_eq!(effect.offset, rune::Vec2::new(0.0, 0.0));
+        assert_eq!(effect.scale, 1.0);
+        assert_eq!(effect.opacity, 0.0);
     }
 }
 

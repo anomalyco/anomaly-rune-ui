@@ -2,17 +2,19 @@
 //! alias, ↑↓ / Ctrl+N / Ctrl+P / PageUp / PageDown move, ↵ runs (or drills into a submenu step),
 //! Backspace on an empty query pops a step, and Esc closes.
 //!
-//! It opens and closes in the same frame, and the highlight snaps from row to row: a surface
-//! people summon many times a day never makes them wait on an animation.
+//! It opens and closes in the same frame and its highlight snaps from row to row, so a surface
+//! summoned many times a day never waits on an animation. It is lit like every modal.
 //!
 //! One vertical spine runs through it: the search glyph sits on the rows' icon column, and the
 //! query's first letter on the rows' title rail.
 
 use std::rc::Rc;
 
-use rune::{Color, El, ScrollSpec, Shadow, Span, TextStyle, Transition, Tx, TxHandler, col, el, icon, rich, row, text};
+use rune::{Color, El, ScrollSpec, Shadow, Span, TextStyle, Tx, TxHandler, col, el, icon, rich, row, text};
 use rune_kit::{FieldMetrics, Kit, TextInput};
 
+use crate::motion;
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
 
 /// The frame's corner, and the rows' inset from its edge: with `ROW_RADIUS` their corners are
@@ -57,17 +59,8 @@ const _: () = assert!(TITLE_RAIL == 42.0);
 mod rank;
 mod state;
 
-pub use rank::Match;
-pub use rank::rank;
-pub use rank::rank_with_subtitle;
-pub use state::Hit;
-pub use state::PaletteItem;
-pub use state::PaletteKey;
-pub use state::PaletteState;
-pub use state::PaletteStep;
-pub use state::RECENT;
-pub use state::RECENT_LIMIT;
-pub use state::search;
+pub use rank::{Match, rank, rank_with_subtitle};
+pub use state::{Hit, PaletteItem, PaletteKey, PaletteState, PaletteStep, RECENT, RECENT_LIMIT, search};
 
 /// A row's element key.
 pub fn row_key(id: &str) -> String {
@@ -121,7 +114,6 @@ impl<S: 'static> CommandPalette<S> {
 
     /// The frame alone.
     pub fn build(self, p: Paint) -> El {
-        let k = p.k;
         let active_items = self.state.active_items(&self.items);
         let hits = self.state.hits(&self.items);
         let selected = self.state.selected(hits.len());
@@ -159,9 +151,6 @@ impl<S: 'static> CommandPalette<S> {
             .max_w(WIDTH)
             .shrink()
             .min_h(0.0)
-            .radius(FRAME_RADIUS)
-            .continuous_corners()
-            .fill(surface(k))
             .clip_rounded(FRAME_RADIUS)
             .preserve_focus_on_press(true)
             .child(self.head(p, selected.and_then(|at| hits.get(at)).map(|h| row_key(&active_items[h.item].id))))
@@ -169,7 +158,7 @@ impl<S: 'static> CommandPalette<S> {
             .child(scroll)
             .child(rule(p, "palette-rule-foot"))
             .child(footer(p, hits.len(), in_step));
-        lift(k, frame)
+        surface::apply(frame, p, SurfaceLevel::Overlay, FRAME_RADIUS)
     }
 
     /// The search line: glyph on the icon column, any steps as chips, the query on the title
@@ -258,7 +247,7 @@ impl<S: 'static> CommandPalette<S> {
                 .radius(6.0)
                 .continuous_corners()
                 .fill(tint(k, 0.07, 0.05))
-                .box_shadow(rim(k, 0.06, 0.06, true))
+                .box_shadow(inner_rim(k, 0.06, 0.06))
                 .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                     pop(s).pop_step();
                     tx.local_only();
@@ -373,7 +362,7 @@ impl<S: 'static> CommandPalette<S> {
                 .role("none")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .fill(scrim.alpha(scrim.a * if p.dark() { 0.7 } else { 0.35 }))
-                .transition(Transition::none())
+                .transition(motion::shortcut_overlay())
                 .a11y_hidden(),
         );
         let mut modal_frame = frame.modal(true, move |s: &mut S| dismiss(s).close());
@@ -389,7 +378,7 @@ impl<S: 'static> CommandPalette<S> {
                 .pb(24.0)
                 .px(24.0)
                 .items_center()
-                .transition(Transition::none())
+                .transition(motion::shortcut_overlay())
                 .child(modal_frame),
         );
     }
@@ -401,37 +390,14 @@ pub fn list_height(rows: usize, headings: usize) -> f32 {
     2.0 * PAD + rows as f32 * ROW_H + headings as f32 * HEADING_H + items.saturating_sub(1) as f32
 }
 
-/// The frame's ground: the page's own surface in light, the raised surface in dark so the frame
-/// reads as nearer than the window under the scrim.
-fn surface(k: &Kit) -> Color {
-    if k.dark { k.c.surface_raised } else { k.c.bg_base }
-}
-
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }
 }
 
-/// A half-point ring: outside the shape, or inside it when `inset`.
-fn rim(k: &Kit, dark: f32, light: f32, inset: bool) -> Shadow {
-    Shadow { spread: 0.5, color: tint(k, dark, light), inset, ..Shadow::default() }
-}
-
-/// The frame's depth: a wide ambient fall, a nearer key shadow, a tight contact line, then a
-/// luminous half-point rim on top, and in dark a catch-light along the top inner edge.
-fn lift(k: &Kit, frame: El) -> El {
-    let (ambient, key, contact) = if k.dark { (0.42, 0.32, 0.5) } else { (0.14, 0.1, 0.06) };
-    let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a), ..Shadow::default() };
-    let frame = frame
-        .box_shadow(cast(28.0, 64.0, ambient))
-        .box_shadow(cast(10.0, 24.0, key))
-        .box_shadow(cast(1.0, 2.0, contact))
-        .box_shadow(rim(k, 0.16, 0.1, false));
-    if k.dark {
-        frame.box_shadow(Shadow { y: 0.5, color: k.light(0.06), inset: true, ..Shadow::default() })
-    } else {
-        frame
-    }
+/// A half-point ring just inside the shape.
+fn inner_rim(k: &Kit, dark: f32, light: f32) -> Shadow {
+    Shadow { spread: 0.5, color: tint(k, dark, light), inset: true, ..Shadow::default() }
 }
 
 /// Miniature keycaps for a shortcut: one square-or-wider cap per key, on a translucent fill
@@ -453,7 +419,7 @@ fn keycaps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
                 .radius(5.0)
                 .continuous_corners()
                 .fill(tint(k, 0.07, 0.045))
-                .box_shadow(rim(k, 0.05, 0.06, true))
+                .box_shadow(inner_rim(k, 0.05, 0.06))
                 .child(text(shown).font(font).color(k.c.text_muted))
         }),
     )

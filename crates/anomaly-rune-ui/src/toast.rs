@@ -2,6 +2,8 @@
 //! collapsed deck with up to 3 peeking cards, smooth hover-spread expansion, automatic timer
 //! pause on hover / pointer-hold / window-hidden, repeat-pulse micro-interaction, and optional
 //! action buttons (e.g. Undo). Zero wall-clock calls: everything runs on `Tx::clock` / `Tx::wake_at`.
+//! Each card is an [`SurfaceLevel::Overlay`] surface under the same overhead light as a modal,
+//! and rises from the bottom edge on [`motion::SETTLE`].
 
 use std::rc::Rc;
 
@@ -11,6 +13,8 @@ use rune::{
 };
 use rune_kit::{Kit, ToastEffect, ToastEvent, ToastPage, ToastStack, glyphs};
 
+use crate::motion;
+use crate::surface::{self, SurfaceLevel};
 use crate::theme::{Paint, Tone};
 
 /// Default auto-dismiss duration in seconds.
@@ -170,47 +174,38 @@ impl ToastHost {
 
     /// Dismisses one toast (`Some(id)`) or every toast (`None`).
     pub fn dismiss(&mut self, id: Option<u64>, tx: &mut Tx) {
-        let now = tx.clock();
-        let effects = self.stack.step(ToastEvent::Dismissed { id, now });
-        if let Some(target) = id {
-            if self.pulse.is_some_and(|(p_id, _, _)| p_id == target) {
-                self.pulse = None;
-            }
-        } else {
+        if id.is_none() || self.pulse.is_some_and(|(pulsing, _, _)| Some(pulsing) == id) {
             self.pulse = None;
         }
-        self.apply_effects(effects, now, tx);
+        self.send(tx, |now| ToastEvent::Dismissed { id, now });
     }
 
     /// Pauses all auto-dismiss timers while the window is hidden and resumes them when visible.
     pub fn set_visible(&mut self, visible: bool, tx: &mut Tx) {
-        let now = tx.clock();
         let page = if visible { ToastPage::Shown } else { ToastPage::Hidden };
-        let effects = self.stack.step(ToastEvent::Page { page, now });
-        self.apply_effects(effects, now, tx);
+        self.send(tx, |now| ToastEvent::Page { page, now });
     }
 
     pub fn pointer_over(&mut self, tx: &mut Tx) {
-        let now = tx.clock();
-        let effects = self.stack.step(ToastEvent::PointerOver { now });
-        self.apply_effects(effects, now, tx);
+        self.send(tx, |now| ToastEvent::PointerOver { now });
     }
 
     pub fn pointer_left(&mut self, tx: &mut Tx) {
-        let now = tx.clock();
-        let effects = self.stack.step(ToastEvent::PointerLeft { now });
-        self.apply_effects(effects, now, tx);
+        self.send(tx, |now| ToastEvent::PointerLeft { now });
     }
 
     pub fn pressed(&mut self, tx: &mut Tx) {
-        let now = tx.clock();
-        let effects = self.stack.step(ToastEvent::Pressed { now });
-        self.apply_effects(effects, now, tx);
+        self.send(tx, |now| ToastEvent::Pressed { now });
     }
 
     pub fn released(&mut self, tx: &mut Tx) {
+        self.send(tx, |now| ToastEvent::Released { now });
+    }
+
+    /// Steps the stack with `event` at `tx.clock()` and carries out what it asks for.
+    fn send(&mut self, tx: &mut Tx, event: impl FnOnce(f64) -> ToastEvent<Toast>) {
         let now = tx.clock();
-        let effects = self.stack.step(ToastEvent::Released { now });
+        let effects = self.stack.step(event(now));
         self.apply_effects(effects, now, tx);
     }
 
@@ -337,7 +332,7 @@ impl<S: 'static> ToastOverlay<S> {
                 .scale(scale)
                 .opacity(if placement.visible { 1.0 } else { 0.0 })
                 .motion(if pulsing { PULSE_SPRING } else { STACK_SPRING })
-                .transition(Transition::move_edge(Edge::Bottom))
+                .transition(presence(p))
                 .child(card);
             if !self.host.is_expanded() && placement.index > 0 {
                 slot = slot.h(placement.height).clip_rounded(radius(p));
@@ -425,7 +420,7 @@ fn build_card<S: 'static>(
             .continuous_corners()
             .fill(tint(k, 0.08, 0.05))
             .hover(tint(k, 0.14, 0.09))
-            .box_shadow(rim(k, 0.06, 0.08, true))
+            .box_shadow(inner_rim(k, 0.06, 0.08))
             .focusable(true)
             .focus_ring(2.0, 1.0, k.c.border_focus)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
@@ -477,14 +472,22 @@ fn build_card<S: 'static>(
         .w(TOAST_WIDTH)
         .px(14.0)
         .py(12.0)
-        .radius(radius(p))
-        .continuous_corners()
-        .fill(deck_fill(k, depth))
         .child(inner);
     if let Some(ref desc) = toast.description {
         card = card.description(desc.clone());
     }
-    lift(k, card, depth)
+    // Every card takes the same top-lit rim, drawn inside its edge so a clipped card behind the
+    // front one keeps it; only its fill steps back.
+    surface::apply_fill(card, p, SurfaceLevel::Overlay, radius(p), deck_fill(p, depth))
+}
+
+/// How a card comes and goes: up from below the window's edge, fading, on [`motion::SETTLE`];
+/// under Reduce Motion, a fade in place.
+fn presence(p: Paint) -> Transition {
+    if p.reduced_motion {
+        return Transition::opacity().springs(motion::REDUCED);
+    }
+    Transition::move_edge(Edge::Bottom).combined(Transition::opacity()).springs(motion::SETTLE)
 }
 
 /// How much of a card's content shows: all of it on the front card and on every card of a spread
@@ -498,12 +501,12 @@ fn radius(p: Paint) -> f32 {
     p.m.radii.xl
 }
 
-/// The deck's grounds, front to back. Cards behind step toward the window they sit over, so the
-/// stack recedes rather than muddies.
-fn deck_fill(k: &Kit, depth: usize) -> Color {
-    let c = &k.c;
-    let front = if k.dark { c.surface_raised } else { c.bg_base };
-    match (depth, k.dark) {
+/// The deck's grounds, front to back: the overlay's own fill in front, then steps toward the
+/// window the cards sit over, so the stack recedes rather than muddies.
+fn deck_fill(p: Paint, depth: usize) -> Color {
+    let c = &p.k.c;
+    let front = SurfaceLevel::Overlay.fill(p);
+    match (depth, p.dark()) {
         (0, _) => front,
         (1, false) => c.layer_01,
         (_, false) => c.layer_02,
@@ -517,29 +520,9 @@ fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }
 }
 
-/// A half-point ring: outside the shape, or inside it when `inset`.
-fn rim(k: &Kit, dark: f32, light: f32, inset: bool) -> Shadow {
-    Shadow { spread: 0.5, color: tint(k, dark, light), inset, ..Shadow::default() }
-}
-
-/// A card's depth: a wide ambient bloom and a nearer fall (only the front card blooms), a contact
-/// line, a luminous half-point rim inside the edge so a clipped card keeps it, and in dark a
-/// catch-light along the top.
-fn lift(k: &Kit, card: El, depth: usize) -> El {
-    let (bloom, ambient, contact) = if k.dark { (0.28, 0.36, 0.42) } else { (0.06, 0.08, 0.06) };
-    let soften = if depth == 0 { 1.0 } else { 0.4 };
-    let bloom = if depth == 0 { bloom } else { 0.0 };
-    let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a * soften), ..Shadow::default() };
-    let card = card
-        .box_shadow(cast(18.0, 44.0, bloom))
-        .box_shadow(cast(8.0, 20.0, ambient))
-        .box_shadow(cast(1.0, 3.0, contact))
-        .box_shadow(rim(k, 0.12, 0.08, true));
-    if k.dark {
-        card.box_shadow(Shadow { y: 0.5, color: k.light(0.05), inset: true, ..Shadow::default() })
-    } else {
-        card
-    }
+/// A half-point ring just inside the shape.
+fn inner_rim(k: &Kit, dark: f32, light: f32) -> Shadow {
+    Shadow { spread: 0.5, color: tint(k, dark, light), inset: true, ..Shadow::default() }
 }
 
 /// One semantic glyph per tone, all from one stroked family.
