@@ -270,6 +270,8 @@ impl SettingsDisclosure {
             .clip_fade(0.0, 0.0, 0.0, DISCLOSURE_FEATHER)
             .clip_fade_while_moving()
             .children(content.map(|content| content.transition(fold_in)));
-        col().key(self.key).w_full().child(trigger).child(fold)
+        // Clipped to whatever corners its card gives it, so the trigger's hover wash and the rows'
+        // fills follow the card's rounded edge when the disclosure is its first or last row.
+        col().key(self.key).w_full().clip_rounded(0.0).child(trigger).child(fold)
     }
 }

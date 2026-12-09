@@ -7,7 +7,9 @@
 //! many times a day should never wait on an animation, then a crisp shrink-and-fade back into its
 //! trigger on close (a plain fade under Reduce Motion).
 //!
-//! Rows take the pointer at once and let go on a short ease-out. A leading glyph rests muted and
+//! Rows take the pointer at once and let go on a short ease-out. One row paints at a time: the
+//! pointer's hover while the pointer steers, the keyboard's highlight once a key moves it, and a
+//! pointer resting over the menu takes it back only once it really moves. A leading glyph rests muted and
 //! sharpens under the pointer; shortcuts sit at the end as miniature keycaps; a destructive item
 //! speaks in the danger ink with a faint wash under the pointer rather than a red block. Hairline
 //! separators group related commands.
@@ -34,7 +36,7 @@ pub use state::MenuState;
 
 use std::rc::Rc;
 
-use rune::{Align, Anim, Curve, Easing, El, HasPopup, Key, KeyEvent, Side, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Align, Anim, Curve, Easing, El, HasPopup, Key, KeyEvent, PointerEvent, Side, Tx, col, el, icon, row, text};
 
 use crate::color::WASH;
 use crate::motion;
@@ -283,21 +285,25 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
         if lit {
             row_el = row_el.fill(wash);
         }
+        // While the keyboard steers, its highlight is the only one: a resting pointer's row
+        // doesn't light up beside it.
+        if !look.keyboard {
+            row_el = row_el.hover(wash).hover_group_pointer();
+        }
         let (hover_access, press_access) = (Rc::clone(&self.access), Rc::clone(&self.access));
         let hover_entries = Rc::clone(entries);
         let choose = self.on_choose.clone();
         let id = item.id.clone();
         row_el
-            .hover(wash)
             .hover_motion(Anim::INSTANT, Curve::tween(HOVER_OUT, Easing::EASE_OUT))
-            .hover_group_pointer()
-            .on_hover_handler(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
-                if hover_access(s).hover(&hover_entries, at) {
+            // Only a pointer that really moves takes the highlight from the keyboard.
+            .on_pointer_move_local(move |s: &mut S, ev: PointerEvent, tx: &mut Tx| {
+                if hover_access(s).pointer_over(&hover_entries, at, [ev.window_x, ev.window_y]) {
                     tx.local_only();
                 } else {
                     tx.live_only();
                 }
-            }))
+            })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 press_access(s).close();
                 if let Some(f) = &choose {
@@ -314,6 +320,8 @@ struct Look {
     icons: bool,
     checks: bool,
     lit: Option<usize>,
+    /// The keyboard steers, so the pointer's hover doesn't paint.
+    keyboard: bool,
     items: usize,
 }
 
@@ -324,6 +332,7 @@ impl Look {
             icons: items().any(|i| i.icon.is_some()),
             checks: items().any(|i| i.checked),
             lit: state.shows_highlight().then_some(state.highlighted()).filter(|&at| enabled(entries, at)),
+            keyboard: state.shows_highlight(),
             items: items().count(),
         }
     }

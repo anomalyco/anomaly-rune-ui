@@ -201,3 +201,22 @@ fn the_menu_opens_at_once_and_leaves_into_its_trigger() {
     let reduced = motion::menu(p.with_reduced_motion(true), Side::Bottom, Align::End);
     assert!(reduced.removal.is_opacity_only());
 }
+
+#[test]
+fn a_resting_pointer_never_takes_the_keyboards_place() {
+    let entries = actions();
+    let mut state = MenuState::new();
+    state.open(&entries);
+    assert!(state.pointer_over(&entries, 1, [40.0, 30.0]), "the pointer steers a pointer-opened menu");
+    assert_eq!(state.key(&Key::Down, &entries), MenuKey::Moved(0), "the first arrow lights the first item");
+    assert!(!state.pointer_over(&entries, 4, [40.0, 30.0]), "a resting pointer");
+    assert!(!state.pointer_over(&entries, 4, [41.0, 30.5]), "a tremor under the slop");
+    assert_eq!(state.highlighted(), 0);
+    assert!(state.shows_highlight(), "the keyboard keeps its place");
+
+    assert!(state.pointer_over(&entries, 4, [40.0, 34.0]), "a real move takes over");
+    assert_eq!(state.highlighted(), 4);
+    assert!(!state.shows_highlight());
+    state.close();
+    assert!(!state.pointer_over(&entries, 1, [0.0, 0.0]), "a closed menu ignores the pointer");
+}

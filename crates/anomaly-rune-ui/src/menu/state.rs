@@ -2,6 +2,8 @@
 
 use rune::{Icon, Key};
 
+use crate::picker::PointerGate;
+
 /// One command in a menu.
 #[derive(Clone, Debug)]
 pub struct MenuItem {
@@ -101,12 +103,14 @@ pub enum MenuKey {
 /// Whether a menu is open and which entry it highlights.
 ///
 /// The highlight only paints once the keyboard moves it: a menu opened by the pointer shows the
-/// pointer's hover, never a second, stale highlight.
+/// pointer's hover, never a second, stale highlight. Once the keyboard steers, a pointer resting
+/// over the menu leaves the highlight alone until it really moves.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MenuState {
     open: bool,
     highlighted: usize,
     keyboard: bool,
+    pointer: PointerGate,
 }
 
 impl MenuState {
@@ -138,6 +142,7 @@ impl MenuState {
         self.highlighted = (0..entries.len()).find(|&i| enabled(entries, i)).unwrap_or(0);
         self.open = true;
         self.keyboard = false;
+        self.pointer = PointerGate::Unseen;
     }
 
     /// [`Self::open`] from a key, so the highlight paints at once.
@@ -149,6 +154,7 @@ impl MenuState {
     pub fn close(&mut self) {
         self.open = false;
         self.keyboard = false;
+        self.pointer = PointerGate::Unseen;
     }
 
     pub fn toggle(&mut self, entries: &[MenuEntry]) {
@@ -164,6 +170,19 @@ impl MenuState {
         self.highlighted = at;
         self.keyboard = false;
         true
+    }
+
+    /// The pointer is over entry `at` at window point `point`. While the pointer steers, the
+    /// highlight follows it ([`Self::hover`]); while the keyboard steers, the pointer takes it back
+    /// only once it has really moved, so arrowing past a resting pointer never loses the
+    /// keyboard's place. Returns whether anything changed.
+    pub fn pointer_over(&mut self, entries: &[MenuEntry], at: usize, point: [f32; 2]) -> bool {
+        let moved = self.pointer.moved(point);
+        if !self.open || (self.keyboard && !moved) {
+            return false;
+        }
+        let took = std::mem::replace(&mut self.keyboard, false);
+        self.hover(entries, at) || took
     }
 
     /// Moves to the next enabled item; stays on the last. Returns whether it moved.
@@ -191,6 +210,7 @@ impl MenuState {
         let moved = to != self.highlighted || !self.keyboard;
         self.highlighted = to;
         self.keyboard = true;
+        self.pointer.park();
         moved
     }
 

@@ -8,7 +8,9 @@
 //! [`SurfaceLevel::Floating`] surface, and moves on [`motion::popover`]. It holds keyboard focus
 //! while open with the highlighted option as its active descendant: ↑ ↓ Home End move, Enter
 //! or Space choose, Escape or a press outside close, and typing jumps to a label. Focus goes back
-//! to the trigger when it closes.
+//! to the trigger when it closes. One row paints at a time: the pointer's hover while the pointer
+//! steers, the keyboard's highlight once a key moves it, and a pointer resting over the rows (or
+//! rows scrolled under it) takes the highlight back only once it really moves.
 //!
 //! What is open and highlighted is the app's, in a [`PickerState`]:
 //!
@@ -26,11 +28,14 @@ mod state;
 pub use state::PickerOption;
 pub use state::PickerState;
 pub use state::TYPEAHEAD_RESET;
+pub(crate) use state::PointerGate;
 
 use std::f32::consts::PI;
 use std::rc::Rc;
 
-use rune::{Align, Anim, El, HasPopup, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{
+    Align, Anim, El, HasPopup, Key, KeyEvent, PointerEvent, ScrollSpec, Side, Tx, WheelEvent, col, el, icon, row, text,
+};
 
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
@@ -223,7 +228,7 @@ impl<'a, S: 'static> Picker<'a, S> {
             // button that gives under the finger.
             let mold = surface::control_field(sized.child(el().key("spacer").grow(1.0).min_w(0.0)), p, m.radii.md, open)
                 .focus_ring(2.0, 1.0, c.border_focus);
-            if p.reduced_motion { mold } else { mold.press_scale(0.97) }
+            motion::tactile_press(mold, p)
         } else {
             let pill = visual.radius(m.radii.sm).continuous_corners().focus_ring(2.0, 2.0, c.border_focus);
             if open { pill.fill(c.hover) } else { pill }
@@ -274,11 +279,13 @@ impl<'a, S: 'static> Picker<'a, S> {
         let row_h = m.row_h_compact;
         let highlighted = self.state.shows_highlight().then(|| self.state.highlighted());
         let mut rows = col().key("rows").padding(PAD).gap(ROW_GAP).items_stretch();
+        let keyboard = self.state.shows_highlight();
         for (index, option) in options.iter().enumerate() {
             let selected = current.as_deref() == Some(option.id.as_str());
-            let look = RowLook { selected, highlighted: highlighted == Some(index), index, count: options.len() };
-            rows = rows.child(self.option_row(p, option, look));
+            let look = RowLook { selected, highlighted: highlighted == Some(index), keyboard, index, count: options.len() };
+            rows = rows.child(self.option_row(p, &options, option, look));
         }
+        let park = Rc::clone(&self.access);
         let max_h = 2.0 * PAD + VISIBLE_ROWS * (row_h + ROW_GAP);
         let scroller = col()
             .key("scroll")
@@ -289,6 +296,13 @@ impl<'a, S: 'static> Picker<'a, S> {
             .scroll(ScrollSpec { stick_bottom: false })
             .scroll_edge_fade(FADE)
             .scroll_margin(PAD + FADE / 2.0)
+            // A wheel or trackpad scroll slides rows under a resting pointer: they mustn't take
+            // the keyboard's highlight from it. The scroll itself goes on to the viewport.
+            .on_wheel(move |s: &mut S, _: WheelEvent, tx: &mut Tx| {
+                park(s).park_pointer();
+                tx.live_only();
+                false
+            })
             .child(rows);
 
         let close_access = Rc::clone(&self.access);
@@ -328,7 +342,7 @@ impl<'a, S: 'static> Picker<'a, S> {
         surface::apply(list, p, SurfaceLevel::Floating, m.radii.lg)
     }
 
-    fn option_row(&self, p: Paint, option: &PickerOption, look: RowLook) -> El {
+    fn option_row(&self, p: Paint, options: &Rc<[PickerOption]>, option: &PickerOption, look: RowLook) -> El {
         let (c, m) = (&p.k.c, p.m);
         let lead = option.icon.map(|glyph| icon(glyph, m.icon).key("icon").color(c.icon_base).a11y_hidden());
         let detail = option.detail.clone().map(|copy| {
@@ -370,12 +384,26 @@ impl<'a, S: 'static> Picker<'a, S> {
         if look.highlighted {
             row_el = row_el.fill(c.hover);
         }
-        let access = Rc::clone(&self.access);
+        // While the keyboard steers, its highlight is the only one: a resting pointer's row
+        // doesn't light up beside it.
+        if !look.keyboard {
+            row_el = row_el.hover(c.hover);
+        }
+        let (access, track) = (Rc::clone(&self.access), Rc::clone(&self.access));
         let choose = self.on_choose.clone();
         let id = option.id.clone();
+        let (options, index) = (Rc::clone(options), look.index);
         row_el
-            .hover(c.hover)
             .hover_motion(Anim::INSTANT, Anim::INSTANT)
+            // Only a pointer that really moves takes the highlight from the keyboard.
+            .on_pointer_move_local(move |s: &mut S, ev: PointerEvent, tx: &mut Tx| {
+                if track(s).pointer_over(&options, index, [ev.window_x, ev.window_y]) {
+                    tx.local_only();
+                    tx.instant();
+                } else {
+                    tx.live_only();
+                }
+            })
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 access(s).close();
                 if let Some(f) = &choose {
@@ -389,6 +417,8 @@ impl<'a, S: 'static> Picker<'a, S> {
 struct RowLook {
     selected: bool,
     highlighted: bool,
+    /// The keyboard steers, so the pointer's hover doesn't paint.
+    keyboard: bool,
     index: usize,
     count: usize,
 }

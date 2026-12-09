@@ -1,5 +1,5 @@
 //! One motion grammar for every overlay and control: critically damped springs (no bounce,
-//! nothing overshoots), exits a fifth to a quarter quicker than entrances, and surfaces that
+//! nothing overshoots), exits a fifth to a third quicker than entrances, and surfaces that
 //! grow out of whatever opened them.
 //!
 //! - **Asymmetric springs.** An entrance has to be seen; an exit only has to get out of the
@@ -20,8 +20,9 @@ use rune::{Align, Effect, El, Side, Spring, SpringPair, Transition, Vec2};
 
 use crate::theme::Paint;
 
-/// Dialogs and modals, switch thumbs, a picker's chevron: `0.20s` in, `0.15s` out.
-pub const SWIFT: SpringPair = SpringPair::new(Spring::new(0.20, 0.0), Spring::new(0.15, 0.0));
+/// Dialogs and modals, switch thumbs, a picker's chevron: `0.22s` in, `0.15s` out, so a sheet
+/// leaves about a third quicker than it arrives.
+pub const SWIFT: SpringPair = SpringPair::new(Spring::new(0.22, 0.0), Spring::new(0.15, 0.0));
 /// Pointer-opened popovers, pickers and dropdowns: `0.22s` in, `0.16s` out.
 pub const SNAP: SpringPair = SpringPair::new(Spring::new(0.22, 0.0), Spring::new(0.16, 0.0));
 /// High-frequency context menus: open in the frame asked for, leave on a crisp `0.18s` fade.
@@ -30,11 +31,16 @@ pub const MENU: SpringPair = SpringPair::new(Spring::NONE, Spring::new(0.18, 0.0
 pub const SETTLE: SpringPair = SpringPair::new(Spring::new(0.30, 0.0), Spring::new(0.24, 0.0));
 /// Feathered folds inside cards: `0.20s` open, `0.15s` shut.
 pub const DISCLOSURE: SpringPair = SpringPair::new(Spring::new(0.20, 0.0), Spring::new(0.15, 0.0));
+/// Reflow inside an overlay (a field's error folding open, the sheet around it growing): `0.24s`
+/// both ways, one spring, so a change that reverses mid-fold keeps its velocity and never jolts.
+pub const FOLD: Spring = Spring::new(0.24, 0.0);
 /// Reduce Motion: an opacity-only `0.15s` fade both ways.
 pub const REDUCED: SpringPair = SpringPair::new(Spring::new(0.15, 0.0), Spring::new(0.15, 0.0));
 
 /// How much an entering surface is scaled down when it starts: just enough to read as growing.
 pub const ENTER_SCALE: f32 = 0.96;
+/// How far a modal rises as it arrives: it starts this many points low and settles into place.
+pub const MODAL_RISE: f32 = 6.0;
 /// How far a popover glides out of its trigger.
 pub const POPOVER_TRAVEL: f32 = 4.0;
 /// Where along a side a start- or end-aligned popover grows from: close to the corner, not on
@@ -79,13 +85,16 @@ pub fn modal_scrim(p: Paint) -> Transition {
     Transition::opacity().springs(SWIFT)
 }
 
-/// A modal's sheet: it grows from `0.96` about its centre and fades in on the same springs as
-/// [`modal_scrim`], so backdrop and sheet breathe as one surface.
+/// A modal's sheet: it grows from `0.96` about its centre while rising [`MODAL_RISE`] points into
+/// place, fading in on the same springs as [`modal_scrim`] so backdrop and sheet breathe as one
+/// surface; it leaves the same way, quicker, sinking back as it goes.
 pub fn modal_panel(p: Paint) -> Transition {
     if p.reduced_motion {
         return reduced();
     }
-    Transition::scale_anchor(ENTER_SCALE, Vec2::new(0.5, 0.5)).springs(SWIFT)
+    Transition::scale_anchor(ENTER_SCALE, Vec2::new(0.5, 0.5))
+        .combined(Transition::offset(0.0, MODAL_RISE))
+        .springs(SWIFT)
 }
 
 /// The transform origin of a surface placed on `side` of its trigger and aligned `align` along
