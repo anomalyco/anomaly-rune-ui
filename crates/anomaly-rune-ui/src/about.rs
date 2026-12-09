@@ -483,7 +483,10 @@ impl AboutPane {
                 let open = Rc::clone(open);
                 row_builder = row_builder.link_handler(TxHandler::from_erased(move |s, tx| open(s, &id, tx)));
             }
-            section = section.row(row_builder.build(p).keyboard_focus_only());
+            // One row, built once for the frame, then focus-gated: a link's ring is for the
+            // keyboard only.
+            let built = row_builder.build(p);
+            section = section.row(built.keyboard_focus_only());
         }
         Some(section.build(p))
     }
