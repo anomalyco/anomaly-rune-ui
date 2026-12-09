@@ -187,3 +187,25 @@ fn an_idle_field_says_what_a_click_does_and_a_listening_one_shows_escape() {
     assert_eq!(field_hint(&RecorderPhase::Listening { held: keys.clone() }), None);
     assert_eq!(field_hint(&RecorderPhase::Refused { keys, message: "taken".to_owned() }), None);
 }
+
+#[test]
+fn every_phase_builds_in_both_layouts_appearances_and_motion_settings() {
+    use crate::theme::DensityProfile;
+    let idle = ShortcutRecorderState::new(Some(chord("alt+space")));
+    let mut listening = idle.clone();
+    listening.begin();
+    let mut refused = idle.clone();
+    refused.begin();
+    refused.finish_validation(Some(chord("mod+k")), Err(ShortcutRejection::Message("taken".to_owned())));
+    assert!(matches!(RecorderPhase::of(&refused), RecorderPhase::Refused { .. }));
+    for dark in [false, true] {
+        for reduced in [false, true] {
+            let p = Paint::new(dark, DensityProfile::Utility, 2.0).with_reduced_motion(reduced);
+            for state in [&idle, &listening, &refused] {
+                let recorder = || ShortcutRecorder::new("r", state, |s: &mut ShortcutRecorderState| s);
+                let _ = recorder().build(p);
+                let _ = recorder().field(220.0).reset_to_spec("mod+j").clearable(true).build(p);
+            }
+        }
+    }
+}

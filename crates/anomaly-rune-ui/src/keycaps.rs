@@ -128,6 +128,12 @@ pub const KEY_UP: Spring = Spring::new(0.18, 0.0);
 /// The old legend is gone before the key's width closes over it.
 const LEGEND_OUT: Spring = Spring::new(0.1, 0.0);
 
+/// `spring` for a key's travel and a tray's width, or none under Reduce Motion: a press lands at
+/// once and a tray takes its new width in the same frame.
+pub fn key_motion(p: Paint, spring: Spring) -> Spring {
+    if p.reduced_motion { Spring::NONE } else { spring }
+}
+
 /// The keys' material, from the kit: in light a warm porcelain face on a cap that shades to a
 /// warm-grey skirt; in dark a space-black face on a cap that falls to the deepest background.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,7 +217,7 @@ fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: boo
     let legend =
         text(label.to_owned()).font(size.legend()).color(m.ink).offset(0.0, size.legend_nudge(label)).a11y_hidden();
     let legend = if rolls {
-        legend.key(format!("legend-{label}")).transition(roll().springs(SpringPair::new(KEY_UP, LEGEND_OUT)))
+        legend.key(format!("legend-{label}")).transition(roll_for(p).springs(SpringPair::new(KEY_UP, LEGEND_OUT)))
     } else {
         legend.key("legend")
     };
@@ -252,7 +258,7 @@ fn cap(p: Paint, key: String, label: &str, size: KeySize, down: bool, rolls: boo
         .label(label.to_owned())
         .h(size.height())
         .pt(travel)
-        .motion(if down { KEY_DOWN } else { KEY_UP })
+        .motion(key_motion(p, if down { KEY_DOWN } else { KEY_UP }))
         .child(cap)
 }
 
@@ -291,7 +297,7 @@ pub fn keycaps(p: Paint, key: impl Into<String>, size: KeySize, legends: &[Strin
         legends
             .iter()
             .enumerate()
-            .map(|(index, legend)| keycap(p, format!("keycap{index}"), legend, size, false).transition(roll())),
+            .map(|(index, legend)| keycap(p, format!("keycap{index}"), legend, size, false).transition(roll_for(p))),
     )
     .label(chord_text(legends))
 }
@@ -303,16 +309,18 @@ pub fn chord(p: Paint, key: impl Into<String>, size: KeySize, shortcut: &Shortcu
 
 /// Keys that stay put from one chord to the next, for a tray or a field: a key the next chord
 /// adds springs in between its neighbours as they part, one it drops leaves as they close up.
+/// Under Reduce Motion keys only fade in and out.
 pub fn held_caps(p: Paint, size: KeySize, keys: &[Held]) -> impl Iterator<Item = El> {
+    let arrive = if p.reduced_motion { Transition::opacity() } else { Transition::scale(0.96) };
     keys.iter().map(move |held| {
         cap(p, format!("keycap-{}", held.id), &held.legend, size, held.down, true)
-            .transition(Transition::scale(0.96).springs(SpringPair::new(KEY_UP, KEY_DOWN)))
+            .transition(arrive.springs(SpringPair::new(KEY_UP, KEY_DOWN)))
     })
 }
 
 /// A tray of [`held_caps`] whose width follows its keys.
 pub fn tray_held(p: Paint, key: impl Into<String>, size: KeySize, keys: &[Held]) -> El {
-    tray(p, key, size, held_caps(p, size, keys)).motion(KEY_UP)
+    tray(p, key, size, held_caps(p, size, keys)).motion(key_motion(p, KEY_UP))
 }
 
 /// Quiet copy in a tray's slot, as tall as a tray so swapping it for keys never moves the row.
@@ -344,4 +352,9 @@ pub fn tray_empty(p: Paint, key: impl Into<String>, size: KeySize, copy: &str) -
 /// In from the bottom, out through the top, inside the tray's clip.
 pub fn roll() -> Transition {
     Transition::push(Edge::Bottom)
+}
+
+/// [`roll`], or a plain fade under Reduce Motion.
+pub fn roll_for(p: Paint) -> Transition {
+    if p.reduced_motion { Transition::opacity() } else { roll() }
 }

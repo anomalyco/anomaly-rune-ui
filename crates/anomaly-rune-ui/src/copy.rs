@@ -1,6 +1,7 @@
 //! Copy-to-clipboard button whose glyph morphs into a success checkmark on a `0.14s`
-//! critically damped spring and holds it for [`COPY_DURATION`], built directly on
-//! [`rune_kit::CopyButtonState`] (zero duplicated timer machine).
+//! critically damped spring (an instant swap under Reduce Motion) and holds it for
+//! [`COPY_DURATION`], built directly on [`rune_kit::CopyButtonState`] (zero duplicated timer
+//! machine). Hover arrives at once and leaves on the kit's short ease, as every control does.
 
 use std::rc::Rc;
 
@@ -31,6 +32,15 @@ const LABEL_TRAIL: f32 = 8.0;
 const LABEL_GAP: f32 = 5.0;
 /// Opacity of a button that can't be pressed now.
 const DISABLED_ALPHA: f32 = 0.45;
+
+/// How the copy glyph and the checkmark trade places: a small grow-in without overshoot, or an
+/// instant swap under Reduce Motion (no scale, no fade).
+pub(crate) fn morph(p: Paint) -> Transition {
+    if p.reduced_motion {
+        return Transition::none();
+    }
+    Transition::scale(0.6).springs(SpringPair::new(TICK_IN, TICK_OUT))
+}
 
 type CopyAccess<S> = Rc<dyn for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState>;
 type CopyCallback<S> = Rc<dyn Fn(&mut S, &mut Tx)>;
@@ -147,7 +157,6 @@ impl<S: 'static> CopyButton<S> {
         let c = &k.c;
         let copied = self.state.is_copied() && !self.disabled;
         let active_label = if copied { self.copied_label.clone() } else { self.label.clone() };
-        let morph = Transition::scale(0.6).springs(SpringPair::new(TICK_IN, TICK_OUT));
         let g = CopyGeometry::new(p.m.row_h_compact, self.compact, self.show_label);
 
         let glyph = if copied {
@@ -155,8 +164,12 @@ impl<S: 'static> CopyButton<S> {
         } else {
             icon(k.glyph.copy, GLYPH).key("glyph-copy").color(c.icon_muted)
         };
-        let slot =
-            el().key("glyph-slot").size(GLYPH_SLOT, GLYPH_SLOT).center().child(glyph.transition(morph)).a11y_hidden();
+        let slot = el()
+            .key("glyph-slot")
+            .size(GLYPH_SLOT, GLYPH_SLOT)
+            .center()
+            .child(glyph.transition(morph(p)))
+            .a11y_hidden();
 
         let mut btn = row()
             .key(self.key)

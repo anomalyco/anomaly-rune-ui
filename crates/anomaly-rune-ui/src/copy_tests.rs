@@ -79,3 +79,27 @@ fn builds_every_state_in_both_appearances() {
         }
     }
 }
+
+#[test]
+fn the_glyph_grows_in_but_swaps_at_once_under_reduce_motion() {
+    let p = Paint::new(true, DensityProfile::Utility, 2.0);
+    let full = morph(p);
+    assert_eq!(full.insertion.scale, 0.6);
+    assert_eq!(full.springs.enter.bounce, 0.0, "the checkmark never overshoots");
+    assert!(full.springs.exit.duration < full.springs.enter.duration, "the old glyph leaves first");
+
+    let reduced = morph(p.with_reduced_motion(true));
+    assert_eq!(reduced, rune::Transition::none());
+    assert_eq!(reduced.insertion.scale, 1.0, "no grow under Reduce Motion");
+}
+
+#[test]
+fn builds_under_reduce_motion() {
+    let mut copied = CopyButtonState::new();
+    copied.trigger_tx(COPY_DURATION, &mut Tx::default());
+    for dark in [false, true] {
+        let p = Paint::new(dark, DensityProfile::Utility, 2.0).with_reduced_motion(true);
+        let _ = button(&copied).build(p);
+        let _ = button(&copied).compact().show_label(true).build(p);
+    }
+}

@@ -1,7 +1,9 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
 //! and the one thing to do about it. A row with something to do puts its status and button in two
-//! fixed columns on the right rail, so dots, words and buttons line up down the card; a granted
-//! row has nothing to do, so its status is the row's value and ends on the rail as values do.
+//! fixed columns on the right rail, so dots, words and buttons line up down the card, and every
+//! button is as wide as the widest ("Allow…" matches "Relaunch"); a granted row has nothing to
+//! do, so its status is the row's value and ends on the rail as values do. Nothing animates at
+//! rest.
 
 use rune::{El, Icon, Tx, TxHandler, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
@@ -133,6 +135,7 @@ impl PermissionRow {
                 .control_size(ControlSize::Large)
                 .build(p.k)
                 .key("action")
+                .min_w(rail.button)
                 .label(said);
             if let Some(act) = self.action {
                 button = button.on_press_handler(act);
@@ -161,10 +164,11 @@ impl PermissionRow {
 }
 
 /// The two right-hand columns every row shares: the widest status chip, and the widest
-/// default action button.
+/// default action button (`button`) with room for its ring (`action`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Rail {
     status: f32,
+    button: f32,
     action: f32,
 }
 
@@ -175,7 +179,8 @@ impl Rail {
         };
         let words = widest(&mut PermissionStatus::ALL.iter().map(|s| s.label()), p.tag());
         let actions = widest(&mut PermissionStatus::ALL.iter().filter_map(|s| s.action()), p.strong());
-        Self { status: (p.m.dot + CHIP_GAP + words).ceil(), action: (actions + 2.0 * BUTTON_PX + BUTTON_SLACK).ceil() }
+        let button = (actions + 2.0 * BUTTON_PX).ceil();
+        Self { status: (p.m.dot + CHIP_GAP + words).ceil(), button, action: button + BUTTON_SLACK }
     }
 }
 
