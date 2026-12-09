@@ -16,7 +16,7 @@
 //! let card = surface::apply(col().key("card"), p, SurfaceLevel::Card, p.m.radii.lg);
 //! ```
 
-use rune::{Color, El, Shadow};
+use rune::{Color, El, Shadow, TextStyle, row, text};
 
 use crate::color::mix_srgb;
 use crate::theme::Paint;
@@ -131,6 +131,35 @@ pub fn control_rim(p: Paint) -> (Color, Color) {
     }
 }
 
+/// A small control's ground: a faint wash in dark and paper in light at rest; a step lit while
+/// it is `active` (a picker's list or a search's results open), the way a pressed key lifts
+/// toward the light.
+pub fn control_fill(p: Paint, active: bool) -> Color {
+    let c = &p.k.c;
+    match (p.dark(), active) {
+        (true, false) => Color::WHITE.alpha(0.04),
+        (true, true) => Color::WHITE.alpha(0.07),
+        (false, false) => c.bg_base,
+        (false, true) => rune_kit::over(c.hover, c.bg_base),
+    }
+}
+
+/// A small control's one-point contact shadow: where it meets the page, not a lift off it.
+pub fn control_contact(p: Paint) -> Color {
+    Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 })
+}
+
+/// A field-shaped control (a picker's field, a search field) on `radius`, drawn continuous:
+/// [`control_fill`] lit a step while `active`, a top-lit [`control_rim`] and a contact line.
+/// Every field in a window is cut from this one mold, so none reads heavier than its neighbour.
+pub fn control_field(el: El, p: Paint, radius: f32, active: bool) -> El {
+    let (top, bottom) = control_rim(p);
+    el.radius(radius)
+        .continuous_corners()
+        .fill(control_fill(p, active))
+        .border_gradient(RIM, top, bottom)
+        .shadow(1.0, 2.0, control_contact(p))
+}
 /// A tinted note's `(top, bottom)` rim from its role's opaque `base_border`: lifted toward
 /// white along the top, settled a touch deeper along the bottom, so a callout obeys the same
 /// overhead light as the cards around it while keeping its hue.
@@ -140,6 +169,42 @@ pub fn callout_rim(p: Paint, base_border: Color) -> (Color, Color) {
     (mix_srgb(base_border, Color::WHITE, lift), mix_srgb(base_border, Color::BLACK, settle))
 }
 
+/// The tallest miniature keycap that still takes the small legend.
+const MINI_CAP_SMALL: f32 = 20.0;
+
+/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
+pub fn tint(p: Paint, dark: f32, light: f32) -> Color {
+    if p.dark() { p.k.light(dark) } else { p.k.dark_a(light) }
+}
+
+/// Miniature keycaps for a shortcut hint at the end of a row (a menu item, a search field, an
+/// empty state): one square-or-wider cap `h` points tall per key, on a quiet translucent fill
+/// with a half-point inner rim. Single letters are set in capitals, as printed on a key.
+pub fn mini_caps<K: AsRef<str>>(p: Paint, key: &str, keys: &[K], h: f32) -> El {
+    let small = h < MINI_CAP_SMALL;
+    let font = TextStyle { line_height: 12.0, ..p.tag() };
+    let font = if small { TextStyle { size: 10.5, ..font } } else { font };
+    // Corner and side padding a quarter of the cap's height: 4 pt on an 18 pt cap, 5 on a 20.
+    let inset = (h * 0.25).floor();
+    let rim = Shadow { spread: 0.5, color: tint(p, 0.05, 0.06), inset: true, ..Shadow::default() };
+    row().key(key.to_owned()).gap(if small { 2.0 } else { 3.0 }).center_y().a11y_hidden().children(
+        keys.iter().enumerate().map(|(at, legend)| {
+            let legend = legend.as_ref();
+            let shown = if legend.chars().count() == 1 { legend.to_uppercase() } else { legend.to_owned() };
+            row()
+                .key(format!("cap-{at}"))
+                .min_w(h)
+                .h(h)
+                .px(inset)
+                .center()
+                .radius(inset)
+                .continuous_corners()
+                .fill(tint(p, 0.07, 0.045))
+                .box_shadow(rim)
+                .child(text(shown).font(font).color(p.muted()))
+        }),
+    )
+}
 #[cfg(test)]
 #[path = "surface_tests.rs"]
 mod tests;

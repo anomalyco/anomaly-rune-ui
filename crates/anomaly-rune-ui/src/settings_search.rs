@@ -2,13 +2,13 @@
 //!
 //! Combines cleanly with a compact `⌘K` Quick Jump trigger on one tidy head row in the sidebar
 //! (or compact top bar), reusing [`crate::palette::rank`] and [`crate::palette::highlight`].
-//! The field is cut from the same mold as a picker's field (a top-lit control rim), and its
+//! The field is cut from the same mold as a picker's field ([`surface::control_field`]), and its
 //! results float on a [`SurfaceLevel::Floating`] surface that grows out of it like a picker's list.
 
 use std::rc::Rc;
 
-use rune::{Align, Color, El, Key, KeyEvent, Shadow, Side, TextEdit, TextStyle, Tx, TxHandler, col, rich, row, text};
-use rune_kit::{Kit, TextInput};
+use rune::{Align, Color, El, Key, KeyEvent, Side, TextEdit, Tx, TxHandler, col, rich, row, text};
+use rune_kit::TextInput;
 
 use crate::motion;
 use crate::palette::{highlight, rank};
@@ -197,55 +197,14 @@ enum Width {
     Fluid { min: f32, max: f32 },
 }
 
-/// The quick-jump keycaps' height, and their legend's size: the palette's miniature caps, a
-/// step smaller so they sit inside a field.
+/// The quick-jump keycaps' height and corner: the palette's miniature caps, a step smaller so
+/// they sit inside a field.
 const CAP_H: f32 = 18.0;
-const CAP_FONT: f32 = 10.5;
 const CAP_RADIUS: f32 = 4.0;
 
 /// Where the results open: below the field, from its leading edge.
 const RESULTS_SIDE: Side = Side::Bottom;
 const RESULTS_ALIGN: Align = Align::Start;
-
-/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
-fn tint(k: &Kit, dark: f32, light: f32) -> Color {
-    if k.dark { k.light(dark) } else { k.dark_a(light) }
-}
-
-/// The field's shell, as a picker's field draws it: `(fill, contact shadow)`. At rest it is a
-/// faint wash in dark and paper in light; with its results open it lights a step, as an open
-/// picker does.
-fn shell(p: Paint, open: bool) -> (Color, Color) {
-    let c = &p.k.c;
-    let fill = match (p.dark(), open) {
-        (true, false) => Color::WHITE.alpha(0.04),
-        (true, true) => Color::WHITE.alpha(0.07),
-        (false, false) => c.bg_base,
-        (false, true) => rune_kit::over(c.hover, c.bg_base),
-    };
-    (fill, Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 }))
-}
-
-/// Miniature keycaps for a shortcut hint: one square-or-wider cap per key on a quiet
-/// translucent fill with a half-point inner rim.
-fn mini_caps(p: Paint, keys: &[String]) -> El {
-    let k = p.k;
-    let font = TextStyle { size: CAP_FONT, line_height: 12.0, ..p.tag() };
-    row().key("keys").gap(2.0).center_y().a11y_hidden().children(keys.iter().enumerate().map(|(at, legend)| {
-        let shown = if legend.chars().count() == 1 { legend.to_uppercase() } else { legend.clone() };
-        row()
-            .key(format!("cap-{at}"))
-            .min_w(CAP_H)
-            .h(CAP_H)
-            .px(4.0)
-            .center()
-            .radius(CAP_RADIUS)
-            .continuous_corners()
-            .fill(tint(k, 0.07, 0.045))
-            .box_shadow(Shadow { spread: 0.5, color: tint(k, 0.05, 0.06), inset: true, ..Shadow::default() })
-            .child(text(shown).font(font).color(k.c.text_muted))
-    }))
-}
 
 impl<S: 'static> SettingsSearch<S> {
     pub fn new(
@@ -401,35 +360,22 @@ impl<S: 'static> SettingsSearch<S> {
                     .focusable(true)
                     .focus_ring(2.0, 0.0, c.border_focus)
                     .on_press_handler(open)
-                    .child(mini_caps(p, &keys)),
-                tint(k, 0.06, 0.04),
-                tint(k, 0.1, 0.07),
+                    .child(surface::mini_caps(p, "keys", &keys, CAP_H)),
+                surface::tint(p, 0.06, 0.04),
+                surface::tint(p, 0.1, 0.07),
             )
         });
         // The field's height leaves the caps' wash the same clearance top, bottom and end.
         let bar_h = p.m.row_h_compact + 2.0;
         let end = (bar_h - CAP_H - 4.0) / 2.0;
 
-        let (fill, contact) = shell(p, active);
-        let (top, bottom) = surface::control_rim(p);
-        let mut bar = row()
-            .key(self.key.clone())
-            .h(bar_h)
-            .pr(end)
-            .gap(4.0)
-            .center_y()
-            .radius(p.m.radii.md)
-            .continuous_corners()
-            .fill(fill)
-            .shadow(1.0, 2.0, contact)
-            .child(input)
-            .children(quick);
+        // Cut from the picker field's mold: lit a step while its results are open.
+        let bar = row().key(self.key.clone()).h(bar_h).pr(end).gap(4.0).center_y().child(input).children(quick);
+        let mut bar = surface::control_field(bar, p, p.m.radii.md, active);
         // Searching, the rim turns to the focus colour all round; at rest it takes the light.
-        bar = if active {
-            bar.border(p.hair.max(surface::RIM), c.border_focus)
-        } else {
-            bar.border_gradient(surface::RIM, top, bottom)
-        };
+        if active {
+            bar = bar.border(p.hair.max(surface::RIM), c.border_focus);
+        }
         bar = match self.width {
             Width::Fill => bar.w_full(),
             Width::Fixed(w) => bar.w(w),

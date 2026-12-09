@@ -89,20 +89,3 @@ fn results_grow_out_of_the_field_like_a_picker_list() {
     assert_eq!(reduced.insertion.scale, 1.0);
     assert_eq!(reduced.insertion.offset, rune::Vec2::new(0.0, 0.0));
 }
-
-#[test]
-fn the_field_lights_a_step_while_its_results_are_open() {
-    for dark in [false, true] {
-        let p = paint(dark);
-        let ((rest, contact), (open, open_contact)) = (shell(p, false), shell(p, true));
-        assert_ne!(rest, open, "dark: {dark}");
-        assert_eq!(contact, open_contact, "the contact line holds");
-        let seen = |c: Color| crate::color::lightness(rune_kit::over(c, p.k.c.bg_base));
-        // Open reads as lit: brighter in dark, a hover wash over paper in light.
-        if dark {
-            assert!(seen(open) > seen(rest));
-        } else {
-            assert!(seen(open) < seen(rest));
-        }
-    }
-}

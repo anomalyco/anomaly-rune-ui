@@ -73,3 +73,49 @@ fn apply_builds_every_level() {
         }
     }
 }
+#[test]
+fn a_control_field_lights_a_step_while_active_and_keeps_its_contact_line() {
+    for p in paints() {
+        let (rest, lit) = (control_fill(p, false), control_fill(p, true));
+        assert_ne!(rest, lit, "dark: {}", p.dark());
+        let seen = |c: Color| lightness(rune_kit::over(c, p.k.c.bg_base));
+        // Lit reads as nearer the light: brighter in dark, a hover wash over paper in light.
+        if p.dark() {
+            assert!(seen(lit) > seen(rest));
+        } else {
+            assert!(seen(lit) < seen(rest));
+            assert_eq!(rest, p.k.c.bg_base, "at rest a light field is paper");
+        }
+        // The lift is a step, never a fill that competes with the content around it.
+        assert!((seen(lit) - seen(rest)).abs() < 0.06, "dark: {}", p.dark());
+        let contact = control_contact(p);
+        assert!(contact.a > 0.0 && contact.a <= 0.3);
+    }
+}
+
+#[test]
+fn a_control_rim_is_lit_from_above_and_quieter_than_a_floating_surface() {
+    for p in paints() {
+        // The field's own wash is translucent: what the rim sits on is that wash over the card.
+        let ground = rune_kit::over(control_fill(p, false), p.k.c.bg_base);
+        let (top, bottom) = control_rim(p);
+        assert!(seen(top, ground) > seen(bottom, ground), "dark: {}", p.dark());
+        let (floating_top, _) = SurfaceLevel::Floating.rim(p);
+        assert!(top.a <= floating_top.a + 0.021, "a field's rim never outshines a popover's");
+    }
+}
+
+#[test]
+fn control_field_and_mini_caps_build_in_both_appearances() {
+    for p in paints() {
+        for active in [false, true] {
+            let _ = control_field(rune::row().key("field"), p, p.m.radii.md, active);
+        }
+        for h in [16.0, 18.0, 20.0] {
+            let _ = mini_caps(p, "keys", &["⌘", "k"], h);
+        }
+        let none: [&str; 0] = [];
+        let _ = mini_caps(p, "keys", &none, 18.0);
+        assert!(tint(p, 0.07, 0.045).a > 0.0);
+    }
+}

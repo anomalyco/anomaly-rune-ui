@@ -30,7 +30,7 @@ pub use state::TYPEAHEAD_RESET;
 use std::f32::consts::PI;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, El, HasPopup, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, icon, row, text};
+use rune::{Align, Anim, El, HasPopup, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, icon, row, text};
 
 use crate::motion;
 use crate::surface::{self, SurfaceLevel};
@@ -215,21 +215,12 @@ impl<'a, S: 'static> Picker<'a, S> {
             }))
             .child(text(value.clone()).key("value").font(font).color(ink).truncate().shrink().a11y_hidden());
         visual = if field {
-            let (top, bottom) = surface::control_rim(p);
-            let rest = if p.dark() { Color::WHITE.alpha(0.04) } else { c.bg_base };
-            let lit = if p.dark() { Color::WHITE.alpha(0.07) } else { rune_kit::over(c.hover, c.bg_base) };
-            let contact = Color::BLACK.alpha(if p.dark() { 0.28 } else { 0.05 });
             let sized = match self.width {
                 Some(w) => visual.w(w),
                 None => visual.w_full(),
             };
-            sized
-                .child(el().key("spacer").grow(1.0).min_w(0.0))
-                .radius(m.radii.md)
-                .continuous_corners()
-                .fill(if open { lit } else { rest })
-                .border_gradient(surface::RIM, top, bottom)
-                .shadow(1.0, 2.0, contact)
+            // The same mold as every field: lit a step while its list is open.
+            surface::control_field(sized.child(el().key("spacer").grow(1.0).min_w(0.0)), p, m.radii.md, open)
                 .focus_ring(2.0, 1.0, c.border_focus)
         } else {
             let pill = visual.radius(m.radii.sm).continuous_corners().focus_ring(2.0, 2.0, c.border_focus);
