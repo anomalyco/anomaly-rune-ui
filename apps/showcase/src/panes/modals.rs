@@ -5,7 +5,7 @@ use anomaly_rune_ui::{
     KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, ScrimBounds, SettingsRow, SettingsSection, Toast, keycaps,
     page,
 };
-use rune::{Color, El, Shadow, Tx, col, el, row, text};
+use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, TextInput};
 use rune_theme_opencode::icons;
 
@@ -104,25 +104,31 @@ fn separator(p: Paint, key: String) -> El {
     el().key(key).h(p.hair.max(0.5)).mx(p.m.row_px).fill(tint(p, 0.06, 0.06)).a11y_hidden()
 }
 
+/// An initials avatar: a quiet translucent disc with a half-point inner rim, the initials
+/// centred on its line box.
+fn avatar(p: Paint, initials: &str) -> El {
+    const SIZE: f32 = 32.0;
+    let font = TextStyle { line_height: SIZE, ..p.tag() };
+    row()
+        .key("avatar")
+        .size(SIZE, SIZE)
+        .radius(SIZE / 2.0)
+        .center()
+        .fill(tint(p, 0.08, 0.05))
+        .box_shadow(Shadow { spread: 0.5, color: tint(p, 0.08, 0.07), inset: true, ..Shadow::default() })
+        .child(text(initials.to_owned()).key("initials").font(p.tabular(font)).color(p.muted()))
+        .a11y_hidden()
+}
+
 fn confirm(p: Paint) -> El {
-    let c = &p.k.c;
     let account = row()
         .key("account")
         .w_full()
         .px(p.m.row_px)
-        .py(12.0)
+        .py(10.0)
         .gap(12.0)
         .center_y()
-        .child(
-            row()
-                .key("avatar")
-                .size(32.0, 32.0)
-                .radius(16.0)
-                .center()
-                .fill(c.layer_03)
-                .child(text("ML").font(p.tag()).color(p.muted()))
-                .a11y_hidden(),
-        )
+        .child(avatar(p, "ML"))
         .child(
             col()
                 .key("who")
@@ -232,12 +238,21 @@ fn reference(p: Paint) -> El {
                     .role("group")
                     .label(format!("{label}: {}", keys.join(" ")))
                     .h(KeySize::Small.tray_h() + 12.0)
-                    .pl(p.m.row_px)
-                    .pr(6.0)
-                    .gap(12.0)
+                    // Keys end on the control rail, where the footer's Done ends.
+                    .px(p.m.row_px)
+                    .gap(16.0)
                     .center_y()
                     .justify_between()
-                    .child(text((*label).to_owned()).font(p.row_title()).color(p.text()).truncate().a11y_hidden())
+                    .child(
+                        text((*label).to_owned())
+                            .font(p.row_title())
+                            .color(p.text())
+                            .grow(1.0)
+                            .shrink()
+                            .min_w(0.0)
+                            .truncate()
+                            .a11y_hidden(),
+                    )
                     .child(keycaps(p, "keys", KeySize::Small, &legends).a11y_hidden()),
             );
         }
@@ -274,6 +289,7 @@ fn reference(p: Paint) -> El {
             ],
         ));
     ModalPanel::new("reference-modal", "Keyboard shortcuts", ModalWidth::Wide)
+        .close_button(close)
         .body(body)
         .button(
             Button::new("Done")

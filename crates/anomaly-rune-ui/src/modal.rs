@@ -1,9 +1,12 @@
 //! The one modal shell. A modal is a small page: its cards sit at the page's card edge, its title
-//! on the text rail and its footer's buttons end on the control rail. No close button: the
-//! footer's default button closes it, as do Escape and (for non-alert modals) a press outside.
+//! on the text rail and its footer's buttons end on the control rail. The footer's default button
+//! closes it, as do Escape and (for non-alert modals) a press outside; a reference sheet can also
+//! carry a close button beside its title ([`ModalPanel::close_button`]). It is lifted the way the
+//! command palette is: a luminous half-point rim over an ambient, a key and a contact shadow.
 
-use rune::{El, ScrollSpec, SpringPair, Transition, Tx, TxHandler, col, el, row, text};
+use rune::{Color, El, ScrollSpec, Shadow, SpringPair, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Dialog;
+use rune_kit::Kit;
 
 use crate::settings::SidebarState;
 use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint};
@@ -14,6 +17,38 @@ use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint};
 /// which curve inside the box, survived as stray arcs. The body bleeds out by this much and pads
 /// back in, so cards keep their rail and their whole edge.
 const BODY_BLEED: f32 = 8.0;
+/// The close button's hit area, its glyph, and the width of the glyph's ink (the cross).
+const CLOSE: f32 = 24.0;
+const CLOSE_GLYPH: f32 = 14.0;
+const CLOSE_INK: f32 = 8.0;
+
+/// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
+fn tint(k: &Kit, dark: f32, light: f32) -> Color {
+    if k.dark { k.light(dark) } else { k.dark_a(light) }
+}
+
+/// The modal's ground: the page's surface in light, the raised surface in dark so it reads as
+/// nearer than the dimmed window under it.
+fn surface(k: &Kit) -> Color {
+    if k.dark { k.c.surface_raised } else { k.c.bg_base }
+}
+
+/// The modal's depth: a wide ambient fall, a nearer key shadow and a tight contact line, then a
+/// luminous half-point rim, and in dark a catch-light along the top inner edge.
+fn lift(k: &Kit, panel: El) -> El {
+    let (ambient, key, contact) = if k.dark { (0.42, 0.32, 0.5) } else { (0.14, 0.1, 0.06) };
+    let cast = |y: f32, blur: f32, a: f32| Shadow { y, blur, color: k.dark_a(a), ..Shadow::default() };
+    let panel = panel
+        .box_shadow(cast(28.0, 64.0, ambient))
+        .box_shadow(cast(10.0, 24.0, key))
+        .box_shadow(cast(1.0, 2.0, contact))
+        .box_shadow(Shadow { spread: 0.5, color: tint(k, 0.16, 0.1), ..Shadow::default() });
+    if k.dark {
+        panel.box_shadow(Shadow { y: 0.5, color: k.light(0.06), inset: true, ..Shadow::default() })
+    } else {
+        panel
+    }
+}
 
 /// What a modal's scrim covers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -37,6 +72,7 @@ pub struct ModalPanel {
     body: Vec<El>,
     footer: Vec<El>,
     footer_lead: Option<El>,
+    close: Option<TxHandler>,
 }
 
 impl ModalPanel {
@@ -50,6 +86,7 @@ impl ModalPanel {
             body: Vec::new(),
             footer: Vec::new(),
             footer_lead: None,
+            close: None,
         }
     }
 
@@ -78,6 +115,13 @@ impl ModalPanel {
         self
     }
 
+    /// A close button on the title's line, its glyph ending on the control rail. For sheets a
+    /// person reads and leaves (a shortcut reference); an alert keeps to its footer's choices.
+    pub fn close_button<S: 'static>(mut self, close: impl Fn(&mut S) + 'static) -> Self {
+        self.close = Some(TxHandler::new(move |s: &mut S, _: &mut Tx| close(s)));
+        self
+    }
+
     /// Quiet content at the footer's start (a hint, a "Don't ask again" switch).
     pub fn footer_lead(mut self, lead: El) -> Self {
         self.footer_lead = Some(lead);
@@ -85,15 +129,25 @@ impl ModalPanel {
     }
 
     pub fn build(self, p: Paint) -> El {
-        let c = &p.k.c;
         let m = p.m;
         let desc_key = format!("{}-description", self.key);
         let has_desc = self.description.is_some();
+        let title = text(self.title.clone()).key("title").role("heading").level(1).font(p.title()).color(p.text());
+        let title = match self.close {
+            Some(close) => row()
+                .key("title-row")
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .child(title.grow(1.0).shrink().truncate())
+                .child(close_button(p, close)),
+            None => title,
+        };
         let heading = col()
             .key("heading")
             .mx(m.row_px)
             .gap(4.0)
-            .child(text(self.title.clone()).key("title").role("heading").level(1).font(p.title()).color(p.text()))
+            .child(title)
             .children(
                 self.description.map(|copy| {
                     text(copy).key(desc_key.clone()).font(p.description()).color(p.muted()).wrap()
@@ -136,8 +190,8 @@ impl ModalPanel {
             .gap(MODAL.gap)
             .radius(m.radii.xl)
             .continuous_corners()
-            .fill(c.bg_base)
-            .border(p.hair, c.border_weak)
+            // Its rim and lift come from the sheet that mounts it.
+            .fill(surface(p.k))
             // Keep focused controls active when clicking empty panel space (with tx.live_only()).
             .child(Dialog::focus_shield())
             .child(heading)
@@ -148,6 +202,30 @@ impl ModalPanel {
         }
         panel
     }
+}
+
+/// The close button: a quiet rounded square that washes on hover, its glyph pulled out so the
+/// ink, not the hit area, ends on the control rail.
+fn close_button(p: Paint, close: TxHandler) -> El {
+    let k = p.k;
+    let c = &k.c;
+    k.interactive_with(
+        row()
+            .key("close")
+            .role("button")
+            .label("Close")
+            .size(CLOSE, CLOSE)
+            .mr(-(CLOSE - CLOSE_INK) / 2.0)
+            .center()
+            .radius(p.m.radii.md)
+            .continuous_corners()
+            .focusable(true)
+            .focus_ring(2.0, 0.0, c.border_focus)
+            .on_press_handler(close)
+            .child(icon(k.glyph.close, CLOSE_GLYPH).key("glyph").color(c.icon_muted).a11y_hidden()),
+        tint(k, 0.07, 0.05),
+        tint(k, 0.11, 0.08),
+    )
 }
 
 /// Mounts a [`ModalPanel`] on `layer` over a scrim with overlay motion, optional `ContentInset`
@@ -224,10 +302,7 @@ impl ModalSheet {
     }
 
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
-        let mut panel = self.panel;
-        for shadow in p.k.shadow_layers(&p.k.elevation.overlay) {
-            panel = panel.box_shadow(shadow);
-        }
+        let panel = lift(p.k, self.panel);
         let springs = SpringPair::new(p.k.motion.overlay, p.k.motion.overlay);
         let m = p.m;
         // When the shell has collapsed its sidebar (< 800 pt), ContentInset spans the full window

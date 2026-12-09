@@ -6,15 +6,26 @@ use std::rc::Rc;
 
 use rune::{Anim, Current, El, Icon, ScrollSpec, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
 
-use super::sidebar::{self, Access, EDGE, FADE_FLOOR, SIDEBAR_SPRING, SidebarState};
+use super::sidebar::{self, Access, EDGE, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
 use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 
 /// How far a pane body's content dissolves under the header (top) and at the panel's foot.
 const SCROLL_FADE: (f32, f32) = (18.0, 28.0);
 /// The gap between the header and a pane's first section at rest.
 const REST_TOP: f32 = 4.0;
-/// Left clearance for macOS traffic lights when the shell collapses into a single top strip.
-const TRAFFIC_LIGHT_CLEARANCE: f32 = 76.0;
+/// Left clearance for macOS traffic lights when the shell collapses into a top bar: from the
+/// bar's inset to 12 points past the zoom button.
+const TRAFFIC_LIGHT_CLEARANCE: f32 = TRAFFIC_LIGHTS_END + 12.0 - PANEL_INSET;
+/// The compact top bar's tool row, centred on the traffic lights' line (the pane header's
+/// centre line in the full layout).
+const TOOLS_H: f32 = 32.0;
+const TOOLS_TOP: f32 = PANEL_INSET + (HEADER_H - TOOLS_H) / 2.0;
+/// How far the compact nav strip fades an edge with tabs scrolled under it, and its tabs' gap.
+const NAV_FADE: f32 = 24.0;
+const TAB_GAP: f32 = 2.0;
+
+const _: () = assert!(PANEL_INSET + TRAFFIC_LIGHT_CLEARANCE > TRAFFIC_LIGHTS_END, "tools clear the lights");
+const _: () = assert!(TOOLS_TOP + TOOLS_H / 2.0 == PANEL_INSET + HEADER_H / 2.0, "tools sit on the lights' line");
 /// Where the sidebar's content starts by default: under its header, which holds the traffic
 /// lights and the toggle on the pane header's centre line.
 const SIDEBAR_TOP: f32 = PANEL_INSET + HEADER_H + 8.0;
@@ -71,7 +82,7 @@ impl NavItem {
         let mut pill = row()
             .key("pill")
             .h(p.m.row_h_compact)
-            .px(if compact { 10.0 } else { p.m.sidebar_px })
+            .px(if compact { 9.0 } else { p.m.sidebar_px })
             .gap(if compact { 6.0 } else { 8.0 })
             .center_y()
             .radius(p.m.radii.sm)
@@ -125,11 +136,13 @@ impl NavItem {
     }
 }
 
-/// A quiet label over a group of navigation items in the sidebar; collapses to a hairline
-/// separator in compact top-bar mode (`< 800` pt).
+/// A quiet label over a group of navigation items in the sidebar; nothing in the compact top
+/// bar (`< 800` pt).
 pub fn nav_group(p: Paint, key: impl Into<String>, label: &str) -> El {
     if p.layout.compact_nav {
-        return el().key(key).w(0.0).h(0.0).a11y_hidden();
+        // Tabs read as one strip; the groups' labels only sort the sidebar's list. It gives back
+        // the strip's gap after it, so it takes no room at all.
+        return el().key(key).w(0.0).h(0.0).mr(-TAB_GAP).a11y_hidden();
     }
     text(label.to_owned())
         .key(key)
@@ -248,41 +261,45 @@ impl SettingsShell {
     fn build_compact(self, p: Paint) -> El {
         let m = p.m;
         let lead_pad = if self.top.is_some() { m.card_edge() } else { TRAFFIC_LIGHT_CLEARANCE };
+        let has_tools = !self.compact_head.is_empty() || !self.compact_foot.is_empty();
+        // Both rows share the panel's edges: the tools end on its right edge, and the first
+        // tab's pill starts on its left edge.
         let mut topbar = col()
             .window_drag()
             .key("topbar")
             .role("navigation")
             .w_full()
-            .pt(PANEL_INSET)
-            .pb(6.0)
+            .pt(if has_tools { TOOLS_TOP } else { PANEL_INSET })
+            .pb(PANEL_INSET)
             .px(PANEL_INSET)
-            .gap(6.0);
-        if !self.compact_head.is_empty() || !self.compact_foot.is_empty() {
+            .gap(PANEL_INSET);
+        if has_tools {
             topbar = topbar.child(
                 row()
                     .key("topbar-tools")
                     .w_full()
-                    .min_h(32.0)
+                    .h(TOOLS_H)
                     .pl(lead_pad)
-                    .pr(4.0)
                     .gap(8.0)
                     .center_y()
                     .children(self.compact_head)
-                    .child(el().key("topbar-spacer").grow(1.0))
+                    .child(el().key("topbar-spacer").grow(1.0).min_w(0.0))
                     .children(self.compact_foot),
             );
         }
+        // Tabs scroll sideways under the wheel or trackpad when the window is too narrow for
+        // all of them; an edge fades only while tabs are hidden past it.
         let nav_strip = row()
             .key("nav")
             .role("list")
             .w_full()
-            .h(m.row_h_compact + 4.0)
-            .px(4.0)
-            .gap(4.0)
+            .h(m.row_h_compact)
+            .gap(TAB_GAP)
             .center_y()
             .scroll_x()
             .scroll_x_wheel(true)
-            .clip_fade(10.0, 0.0, 10.0, 0.0)
+            .scroll_edge_fade(NAV_FADE)
+            .scroll_margin(NAV_FADE)
             .focus_group()
             .focus_follows()
             .children(self.nav);
@@ -310,7 +327,8 @@ impl SettingsShell {
             .h_full()
             .pl(m.sidebar_px + EDGE)
             .pr(EDGE)
-            .pb(12.0)
+            // The foot ends level with the panel's own inner rhythm, clear of the window's edge.
+            .pb(PANEL_INSET + 8.0)
             .opacity(if open { 1.0 } else { FADE_FLOOR })
             .opacity_motion(SIDEBAR_SPRING)
             // The traffic lights and the toggle's slot, on the pane header's centre line.
