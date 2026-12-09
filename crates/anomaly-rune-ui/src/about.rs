@@ -1,11 +1,13 @@
 //! An app's About pane: custom or default Anomaly mark, name, channel pill, copyable version,
 //! optional software update card (with rows such as a release-notes disclosure folded into the
-//! same card), optional links card, and optional extra sections.
+//! same card), optional links card, and optional extra sections. The update status rolls in
+//! place as a check runs ("Up to date" → "Checking for updates…" → "Version 2.5 is ready to
+//! install"), so the row never jumps.
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Shadow, StateAccess, TextStyle, Tx, TxHandler, col, el, icon, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune::{Color, El, Icon, LiveRegion, Shadow, StateAccess, TextStyle, Tx, TxHandler, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
 
 use crate::copy::{CopyButton, CopyButtonState};
 use crate::settings::{SettingsRow, SettingsSection};
@@ -110,6 +112,10 @@ const MARK_GLYPH: f32 = 0.56;
 /// A triangle's mass sits low in its box: lift the glyph by this share of the emblem so it
 /// reads centred rather than measures centred.
 const MARK_LIFT: f32 = 0.025;
+/// How far the update button sinks while pressed.
+const PRESS_SCALE: f32 = 0.97;
+/// The narrowest a row's copy gets before its control wraps under it, as on every settings row.
+const COPY_MIN_WIDTH: f32 = 120.0;
 
 /// The default Anomaly emblem at `size`: the mark in white on a top-lit ember squircle with a
 /// specular sheen, a lit inner rim and a two-layer drop shadow, like a macOS app icon. The
@@ -142,6 +148,52 @@ pub fn app_mark(p: Paint, size: f32) -> El {
         .center()
         .child(icon(&ANOMALY_MARK, size * MARK_GLYPH).key("glyph").color(Color::WHITE).mb(size * MARK_LIFT * 2.0))
         .a11y_hidden()
+}
+
+/// The Software update row, on the same rails as a [`SettingsRow`] with a status line, except
+/// that the line is a [`RollingText`]: a check in progress morphs the words in place, only the
+/// glyphs that change cross-fading and the rest sliding to their new places, rather than
+/// swapping the whole line. The line is a polite live region, so the outcome is heard too.
+fn update_row(p: Paint, glyph: &'static Icon, line: &str, tone: Tone, control: El) -> El {
+    let m = p.m;
+    let title_key = "update-status-title";
+    let title = text("Software update").key(title_key).font(p.row_title()).color(p.text());
+    let status = RollingText::new("about-update-status", line)
+        .font(p.description())
+        .color(p.tone(tone))
+        .reduced_motion(p.reduced_motion)
+        .build(p.k)
+        .live_region(LiveRegion::Polite);
+    let copy = col().key("copy").gap(2.0).child(title).child(status);
+    // Level with the title's words, never between title and status.
+    let glyph = icon(glyph, m.icon).key("icon").color(p.k.c.icon_base).mt(2.0).a11y_hidden();
+    let lead = row().key("lead").gap(m.icon_lead - m.icon).items_start().child(glyph);
+    let built = if p.layout.stacked_rows {
+        col()
+            .key("update-status")
+            .w_full()
+            .min_h(m.row_h_described)
+            .px(m.row_px)
+            .py(m.row_py + 2.0)
+            .gap(8.0)
+            .child(lead.w_full().child(copy.w_full()))
+            .child(row().key("stacked-controls").pl(m.icon_lead).w_full().child(control))
+    } else {
+        let lead_w = COPY_MIN_WIDTH + m.icon_lead;
+        row()
+            .key("update-status")
+            .w_full()
+            .min_h(m.row_h_described)
+            .px(m.row_px)
+            .py(m.row_py)
+            .gaps(8.0, m.row_gap)
+            .center_y()
+            .justify_between()
+            .flex_wrap()
+            .child(lead.w(lead_w).min_w(lead_w).grow(1.0).child(copy.w(COPY_MIN_WIDTH).min_w(COPY_MIN_WIDTH).grow(1.0)))
+            .child(control)
+    };
+    built.role("group").labelled_by(title_key).description(line.to_owned())
 }
 
 /// The channel as a [`StatusPill`]: quiet for Stable, a tint for the early channels.
@@ -342,18 +394,16 @@ impl AboutPane {
                 .control_size(ControlSize::Large)
                 .disabled(!enabled)
                 .build(p.k)
-                .key("update-action");
+                .key("update-action")
+                .keyboard_focus_only();
+            if enabled && !p.reduced_motion {
+                button = button.press_scale(PRESS_SCALE);
+            }
             if enabled && let Some(check) = self.on_update.take() {
                 button = button.on_press(check);
             }
             let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
-            section = section.row(
-                SettingsRow::new("update-status", "Software update")
-                    .icon(glyph)
-                    .status(line, tone)
-                    .control(button)
-                    .build(p),
-            );
+            section = section.row(update_row(p, glyph, &line, tone, button));
         }
         Some(section.rows(std::mem::take(&mut self.update_rows)).build(p))
     }
@@ -372,7 +422,7 @@ impl AboutPane {
                 let open = Rc::clone(open);
                 row_builder = row_builder.link_handler(TxHandler::from_erased(move |s, tx| open(s, &id, tx)));
             }
-            section = section.row(row_builder.build(p));
+            section = section.row(row_builder.build(p).keyboard_focus_only());
         }
         Some(section.build(p))
     }

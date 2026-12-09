@@ -2,11 +2,11 @@
 //! and the one thing to do about it. A row with something to do puts its status and button in two
 //! fixed columns on the right rail, so dots, words and buttons line up down the card, and every
 //! button is as wide as the widest ("Allow…" matches "Relaunch"); a granted row has nothing to
-//! do, so its status is the row's value and ends on the rail as values do. Nothing animates at
-//! rest.
+//! do, so its status is the row's value and ends on the rail as values do. The header's count
+//! rolls only the digit that changed ("1 of 4" → "2 of 4"). Nothing animates at rest.
 
 use rune::{El, Icon, Tx, TxHandler, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonVariant, ControlSize, RollingText};
 
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
@@ -19,6 +19,10 @@ const RAIL_GAP: f32 = 16.0;
 const BUTTON_PX: f32 = 12.0;
 /// Room for a button's ring and rounding beyond its measured label.
 const BUTTON_SLACK: f32 = 4.0;
+/// How far a row's button sinks while pressed.
+const PRESS_SCALE: f32 = 0.97;
+/// The header count's roll: quick, for a small inline number.
+const COUNT_ROLL: f32 = 0.35;
 
 /// Where a permission stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -136,7 +140,11 @@ impl PermissionRow {
                 .build(p.k)
                 .key("action")
                 .min_w(rail.button)
-                .label(said);
+                .label(said)
+                .keyboard_focus_only();
+            if !p.reduced_motion {
+                button = button.press_scale(PRESS_SCALE);
+            }
             if let Some(act) = self.action {
                 button = button.on_press(act);
             }
@@ -230,10 +238,14 @@ impl PermissionChecklist {
         let total = self.rows.len();
         let granted = self.rows.iter().filter(|row| row.status.is_granted()).count();
         let done = granted == total && total > 0;
-        let count = text(if done { "All granted".to_owned() } else { format!("{granted} of {total} granted") })
-            .key("count")
+        // One phrase in every state, so granting a permission rolls only the digit that moved,
+        // and the last one turns the count green rather than swapping the words.
+        let count = RollingText::new(format!("{}-count", self.key), format!("{granted} of {total} granted"))
             .font(p.tabular(p.meta()))
-            .color(if done { p.success() } else { p.muted() });
+            .color(if done { p.success() } else { p.faint() })
+            .duration(COUNT_ROLL)
+            .reduced_motion(p.reduced_motion)
+            .build(p.k);
         let accessory = row().key("accessory").gap(10.0).center_y().child(count).children(self.accessory);
         // One measurement for the whole card, so every row's columns match.
         let rail = Rail::measure(p);

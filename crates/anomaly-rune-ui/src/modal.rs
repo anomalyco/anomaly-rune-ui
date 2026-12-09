@@ -4,15 +4,17 @@
 //! carry a close button beside its title ([`ModalPanel::close_button`]). It is an
 //! [`SurfaceLevel::Overlay`] surface, lit like the command palette and toasts, and it grows in
 //! from its centre over a fading scrim ([`motion::modal_panel`], [`motion::modal_scrim`]).
+//! A form's fields say what's wrong under themselves ([`field_error`]), folding the message open
+//! in place rather than shaking the sheet.
 
-use rune::{Color, El, ScrollSpec, Tx, TxHandler, col, el, icon, row, text};
+use rune::{Color, El, GrowthSpec, Icon, ScrollSpec, Transition, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Dialog;
 use rune_kit::Kit;
 
 use crate::motion;
 use crate::settings::SidebarState;
 use crate::surface::{self, SurfaceLevel};
-use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint};
+use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint, Tone};
 
 /// How far a modal's scrolling body reaches past its cards on every side. A scroll area clips to
 /// its own box, and a raised card's 0.5-point ring and soft drops sit just outside the card: with
@@ -24,6 +26,25 @@ const BODY_BLEED: f32 = 8.0;
 const CLOSE: f32 = 24.0;
 const CLOSE_GLYPH: f32 = 14.0;
 const CLOSE_INK: f32 = 8.0;
+/// How far the close button sinks while pressed.
+const PRESS_SCALE: f32 = 0.97;
+
+/// A field error's glyph, the gap after it, and its words' inset: a field's own text inset, so
+/// the message starts where the field's words do.
+const ERROR_GLYPH: f32 = 12.0;
+const ERROR_GAP: f32 = 6.0;
+const ERROR_INSET: f32 = 8.0;
+/// The room between a field and its message, inside the fold so a field without one takes none.
+const ERROR_TOP: f32 = 6.0;
+/// How deep the fold's moving edge feathers.
+const ERROR_FEATHER: f32 = 8.0;
+
+/// A small alert: a ring with an exclamation mark, drawn in the message's ink.
+static ALERT: Icon = Icon {
+    name: "field-alert",
+    view: 24.0,
+    body: r#"<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="16.6" r="1.25" fill="currentColor"/>"#,
+};
 
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
@@ -184,12 +205,50 @@ impl ModalPanel {
     }
 }
 
+/// A field's inline error, placed straight after the field (no gap: the fold carries its own
+/// top room). With a `message` it folds open under the field on the disclosure spring with a
+/// feathered edge, a quiet 12-point danger line behind a small alert glyph, its words starting
+/// where the field's do; with `None` it folds shut to nothing. The message is an alert, so
+/// assistive technology reads it as it appears. Under Reduce Motion it lands at once.
+///
+/// ```ignore
+/// col().key("name").child(label).child(input).child(field_error(p, "name-error", s.name_error.as_deref()))
+/// ```
+pub fn field_error(p: Paint, key: impl Into<String>, message: Option<&str>) -> El {
+    let key = key.into();
+    let content = message.map(|copy| {
+        let ink = p.danger();
+        let line = p.description();
+        // On the first line's centre, however the message wraps.
+        let lift = ((line.line_height - ERROR_GLYPH) / 2.0).max(0.0);
+        let fade = if p.reduced_motion { Transition::none() } else { Transition::opacity().springs(motion::DISCLOSURE) };
+        row()
+            .key("message")
+            .w_full()
+            .pt(ERROR_TOP)
+            .pl(ERROR_INSET)
+            .gap(ERROR_GAP)
+            .items_start()
+            .role("alert")
+            .label(copy.to_owned())
+            .transition(fade)
+            .child(icon(&ALERT, ERROR_GLYPH).key("glyph").color(p.tone_mark(Tone::Danger)).mt(lift).a11y_hidden())
+            .child(text(copy.to_owned()).key("copy").font(line).color(ink).wrap().grow(1.0).shrink().min_w(0.0).a11y_hidden())
+    });
+    if p.reduced_motion {
+        return col().key(key).w_full().children(content);
+    }
+    let glide = if message.is_some() { motion::DISCLOSURE.enter } else { motion::DISCLOSURE.exit };
+    let fold = col().key(format!("{key}-fold")).w_full().fold_glide(glide).fold_feather(ERROR_FEATHER).children(content);
+    col().key(key).w_full().growth(GrowthSpec::default()).child(fold)
+}
+
 /// The close button: a quiet rounded square that washes on hover, its glyph pulled out so the
 /// ink, not the hit area, ends on the control rail.
 fn close_button(p: Paint, close: TxHandler) -> El {
     let k = p.k;
     let c = &k.c;
-    k.interactive_with(
+    let button = k.interactive_with(
         row()
             .key("close")
             .role("button")
@@ -206,6 +265,8 @@ fn close_button(p: Paint, close: TxHandler) -> El {
         tint(k, 0.07, 0.05),
         tint(k, 0.11, 0.08),
     )
+    .keyboard_focus_only();
+    if p.reduced_motion { button } else { button.press_scale(PRESS_SCALE) }
 }
 
 /// Mounts a [`ModalPanel`] on `layer` over a scrim with overlay motion, optional `ContentInset`
@@ -330,5 +391,29 @@ impl ModalSheet {
                 .transition(motion::modal_panel(p))
                 .child(modal_panel),
         );
+    }
+}
+
+#[cfg(test)]
+mod field_error_tests {
+    use super::*;
+    use crate::theme::DensityProfile;
+
+    #[test]
+    fn builds_open_and_shut_in_both_appearances_and_under_reduce_motion() {
+        for dark in [false, true] {
+            for reduced in [false, true] {
+                let p = Paint::new(dark, DensityProfile::Utility, 2.0).with_reduced_motion(reduced);
+                let _ = field_error(p, "name-error", Some("A workspace needs a name."));
+                let _ = field_error(p, "name-error", None);
+            }
+        }
+    }
+
+    #[test]
+    fn the_glyph_sits_on_the_first_line() {
+        let p = Paint::new(true, DensityProfile::Utility, 2.0);
+        assert!(ERROR_GLYPH <= p.description().line_height, "the glyph fits the message's line");
+        assert_eq!(ERROR_INSET, 8.0, "words start where a field's do");
     }
 }
