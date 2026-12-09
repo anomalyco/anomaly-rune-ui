@@ -1,7 +1,7 @@
 //! Command palette state machine: open/close, query, selection, recents, and optional drill-down
 //! step stack.
 
-use rune::{Icon, Key, KeyEvent, TextEdit};
+use rune::{Icon, Key, KeyEvent, TextEdit, Tx};
 
 use super::rank::{fold, rank_with_subtitle};
 
@@ -410,6 +410,36 @@ impl PaletteState {
         match next.and_then(|index| hits.get(index).map(|h| (index, active[h.item].id.clone()))) {
             Some((index, id)) => PaletteKey::Moved { index, id },
             None => PaletteKey::Pass,
+        }
+    }
+}
+
+/// Where focus goes as the palette closes. A dismissal (Esc, ⌘K, a press outside) hands it back
+/// to the trigger; a command that closed the palette keeps whatever focus it asked for, and
+/// hands it back only when [`super::CommandPalette::restore_focus_on_run`] opts in.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Landing {
+    pub(super) trigger: Option<String>,
+    pub(super) on_run: bool,
+}
+
+impl Landing {
+    pub(super) fn dismissed(&self, tx: &mut Tx) {
+        if let Some(key) = &self.trigger {
+            tx.focus(key.clone(), tx.focus_visible());
+        }
+    }
+
+    /// After `run`: a step pushed in place swaps the list at once; a command that closed the
+    /// palette keeps whatever motion it started (a toast sliding in) and whatever focus it asked
+    /// for (`Tx::return_focus` yields to it).
+    pub(super) fn ran(&self, open: bool, tx: &mut Tx) {
+        if open {
+            tx.instant();
+        } else if self.on_run
+            && let Some(key) = &self.trigger
+        {
+            tx.return_focus(key.clone(), tx.focus_visible());
         }
     }
 }

@@ -82,7 +82,7 @@ pub struct CommandPalette<S> {
     access: Access<S>,
     run: Run<S>,
     placeholder: String,
-    focus_return: Option<String>,
+    landing: Rc<state::Landing>,
 }
 
 impl<S: 'static> CommandPalette<S> {
@@ -98,7 +98,7 @@ impl<S: 'static> CommandPalette<S> {
             access: Rc::new(access),
             run: Rc::new(run),
             placeholder: "Search commands…".to_owned(),
-            focus_return: None,
+            landing: Rc::default(),
         }
     }
 
@@ -107,12 +107,20 @@ impl<S: 'static> CommandPalette<S> {
         self
     }
 
-    /// Element key that receives focus back when the palette closes.
+    /// The trigger focus goes back to when Esc, ⌘K or a press outside dismisses the palette. A
+    /// command that closes it keeps the focus it asked for (`Tx::focus_when_shown` for a pane
+    /// still coming in); without one, focus goes where it was before the palette opened.
     pub fn focus_return(mut self, key: impl Into<String>) -> Self {
         let key = key.into();
         if !key.trim().is_empty() {
-            self.focus_return = Some(key);
+            Rc::make_mut(&mut self.landing).trigger = Some(key);
         }
+        self
+    }
+
+    /// Also returns focus to the trigger after a command that asked for none (`false` by default).
+    pub fn restore_focus_on_run(mut self, restore: bool) -> Self {
+        Rc::make_mut(&mut self.landing).on_run = restore;
         self
     }
 
@@ -195,7 +203,7 @@ impl<S: 'static> CommandPalette<S> {
         let placeholder =
             crumbs.last().map_or_else(|| self.placeholder.clone(), |step| step.placeholder.clone());
         let (access, items, run) = (Rc::clone(&self.access), Rc::clone(&self.items), Rc::clone(&self.run));
-        let (edit, change) = (Rc::clone(&self.access), Rc::clone(&self.access));
+        let (edit, change, landing) = (Rc::clone(&self.access), Rc::clone(&self.access), Rc::clone(&self.landing));
         // The field pads its text by this much; pulling it back lands the text on the rail.
         let field_pad = k.metrics.field.unwrap_or_else(|| FieldMetrics::kit(k)).padding_x;
 
@@ -218,11 +226,7 @@ impl<S: 'static> CommandPalette<S> {
                 }
                 PaletteKey::Run(id) => {
                     run(s, &id, tx);
-                    // A step pushed in place swaps the list at once; a command that closed the
-                    // palette keeps whatever motion it started (a toast sliding in).
-                    if access(s).is_open() {
-                        tx.instant();
-                    }
+                    landing.ran(access(s).is_open(), tx);
                     true
                 }
                 PaletteKey::PopStep => {
@@ -232,6 +236,7 @@ impl<S: 'static> CommandPalette<S> {
                 }
                 PaletteKey::Close => {
                     tx.instant();
+                    landing.dismissed(tx);
                     true
                 }
             })
@@ -292,7 +297,7 @@ impl<S: 'static> CommandPalette<S> {
         let item = &active_items[hit.item];
         let searching = !self.state.query().text.trim().is_empty();
         let (hover, press, after) = (Rc::clone(&self.access), Rc::clone(&self.access), Rc::clone(&self.access));
-        let run = Rc::clone(&self.run);
+        let (run, landing) = (Rc::clone(&self.run), Rc::clone(&self.landing));
         let id = item.id.clone();
         let submenu = item.submenu;
 
@@ -349,9 +354,7 @@ impl<S: 'static> CommandPalette<S> {
                     press(s).ran(&id);
                 }
                 run(s, &id, tx);
-                if after(s).is_open() {
-                    tx.instant();
-                }
+                landing.ran(after(s).is_open(), tx);
             })
             .child(match item.icon {
                 Some(glyph) => {
@@ -384,8 +387,7 @@ impl<S: 'static> CommandPalette<S> {
     /// commit that opened it: the layer mounts everything it holds whole, and nothing in it
     /// carries an exit fade.
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
-        let dismiss = Rc::clone(&self.access);
-        let focus_return = self.focus_return.clone();
+        let (dismiss, landing) = (Rc::clone(&self.access), Rc::clone(&self.landing));
         let frame = self.build(p);
         let scrim = p.k.c.scrim;
         layer.push(
@@ -396,13 +398,12 @@ impl<S: 'static> CommandPalette<S> {
                 .transition(motion::shortcut_overlay())
                 .a11y_hidden(),
         );
-        let mut modal_frame = frame.modal_tx(true, move |s: &mut S, tx: &mut Tx| {
+        // Dismissals hand focus back themselves: `El::focus_return` would fire after commands too.
+        let modal_frame = frame.modal_tx(true, move |s: &mut S, tx: &mut Tx| {
             dismiss(s).close();
             tx.instant();
+            landing.dismissed(tx);
         });
-        if let Some(ret) = focus_return {
-            modal_frame = modal_frame.focus_return(ret);
-        }
         layer.push(
             col()
                 .key("palette-layer")

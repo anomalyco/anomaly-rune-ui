@@ -1,4 +1,5 @@
 use rune::{Key, KeyEvent, Mods};
+use rune_kit::TextInput;
 
 use super::rank::{ALIAS, ALIAS_EXACT};
 use super::*;
@@ -397,4 +398,210 @@ fn in_a_window_only_a_moving_pointer_takes_the_highlight() {
     rt.pointer_move(point[0] + 6.0, point[1]);
     frame(&mut rt);
     assert_eq!(selected(&rt), under(&rt, [point[0] + 6.0, point[1]]), "moving it again hands it to the pointer");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where focus lands as the palette closes: back on the trigger after a dismissal, wherever the
+// command put it after a run.
+
+#[derive(Default)]
+struct FocusHost {
+    palette: PaletteState,
+    target: rune::TextEdit,
+    pane: bool,
+    pane_field: rune::TextEdit,
+    restore_on_run: bool,
+    ran: Vec<String>,
+}
+
+fn focus_items() -> Vec<PaletteItem> {
+    vec![
+        PaletteItem::new("focus-target", "Focus the target", "Go to"),
+        PaletteItem::new("nothing", "Do nothing", "Go to"),
+        PaletteItem::new("open-pane", "Open the pane", "Go to"),
+    ]
+}
+
+fn run_command(s: &mut FocusHost, id: &str, tx: &mut rune::Tx) {
+    s.ran.push(id.to_owned());
+    match id {
+        "focus-target" => tx.focus("target-input", true),
+        // The pane's field isn't drawn until this change lands.
+        "open-pane" => {
+            s.pane = true;
+            tx.focus_when_shown("pane-field", true);
+        }
+        _ => {}
+    }
+}
+
+fn focus_view(s: &FocusHost, _: &mut rune::Cx<FocusHost>) -> rune::El {
+    let p = crate::theme::Paint::new(true, crate::DensityProfile::Utility, 2.0);
+    let k = p.k;
+    let trigger = palette_trigger(p, "trigger", "Search", &["⌘", "K"]).on_press(|s: &mut FocusHost| s.palette.open());
+    let target = TextInput::new(&s.target).label("Target").on_edit(|s: &mut FocusHost| &mut s.target).build(k);
+    let mut root = rune::col()
+        .key("root")
+        .w_full()
+        .h_full()
+        .gap(8.0)
+        .padding(20.0)
+        .child(trigger)
+        .child(target.key("target-input"));
+    if s.pane {
+        let field = TextInput::new(&s.pane_field).label("Pane").on_edit(|s: &mut FocusHost| &mut s.pane_field).build(k);
+        root = root.child(field.key("pane-field"));
+    }
+    if s.palette.is_open() {
+        let mut layer = Vec::new();
+        CommandPalette::new(&s.palette, focus_items(), |s: &mut FocusHost| &mut s.palette, run_command)
+            .focus_return("trigger")
+            .restore_focus_on_run(s.restore_on_run)
+            .mount(p, &mut layer);
+        root = root.children(layer);
+    }
+    root
+}
+
+struct FocusRig {
+    rt: rune::Runtime<FocusHost>,
+    t: f64,
+}
+
+impl FocusRig {
+    fn new(restore_on_run: bool) -> Self {
+        let size = (800.0, 700.0);
+        let spec = rune::AppSpec::new("Palette focus", size, FocusHost::default, focus_view);
+        let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 2.0));
+        rt.update(move |s, _| s.restore_on_run = restore_on_run);
+        rt.frame(0.0);
+        Self { rt, t: 0.0 }
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..3 {
+            self.t += 0.1;
+            self.rt.frame(self.t);
+        }
+    }
+
+    fn press(&mut self, k: Key) {
+        self.rt.key(key(k));
+        self.settle();
+    }
+
+    /// The trigger takes keyboard focus, then ⌘K (the app's shortcut) opens the palette.
+    fn open_from_trigger(&mut self) {
+        self.press(Key::Tab);
+        assert_eq!(self.focused().as_deref(), Some("root/trigger"), "Tab reaches the trigger");
+        self.open();
+    }
+
+    fn open(&mut self) {
+        self.rt.update(|s, _| s.palette.open());
+        self.settle();
+        assert!(self.rt.state.palette.is_open());
+        let search = self.focused();
+        assert!(search.as_deref().is_some_and(|p| p.contains("palette-search")), "the search takes focus: {search:?}");
+    }
+
+    /// Highlights `id` from the top of the list and presses ↵.
+    fn run(&mut self, id: &str) {
+        let items = focus_items();
+        let hits = self.rt.state.palette.hits(&items);
+        let at = hits.iter().position(|h| items[h.item].id == id).unwrap_or_else(|| panic!("{id} is listed"));
+        for _ in 0..at {
+            self.press(Key::Down);
+        }
+        self.press(Key::Enter);
+        assert!(!self.rt.state.palette.is_open(), "running {id} closes the palette");
+        assert_eq!(self.rt.state.ran.last().map(String::as_str), Some(id));
+    }
+
+    fn focused(&self) -> Option<String> {
+        self.rt.elements().into_iter().find(|e| e.focused).map(|e| e.path)
+    }
+
+    fn focused_within(&self, key: &str) -> bool {
+        self.focused().is_some_and(|p| p == format!("root/{key}") || p.starts_with(&format!("root/{key}/")))
+    }
+}
+
+#[test]
+fn escape_hands_focus_back_to_the_trigger() {
+    let mut rig = FocusRig::new(false);
+    rig.open_from_trigger();
+    rig.press(Key::Escape);
+    assert!(!rig.rt.state.palette.is_open());
+    assert_eq!(rig.focused().as_deref(), Some("root/trigger"));
+}
+
+#[test]
+fn escape_hands_focus_back_to_the_trigger_even_when_nothing_had_it_before() {
+    // A click on the pill (which takes no focus from the pointer) or a global ⌘K: the dismissal
+    // still lands on the trigger rather than nowhere.
+    let mut rig = FocusRig::new(false);
+    rig.open();
+    rig.press(Key::Escape);
+    assert_eq!(rig.focused().as_deref(), Some("root/trigger"));
+}
+
+#[test]
+fn a_press_outside_hands_focus_back_to_the_trigger() {
+    let mut rig = FocusRig::new(false);
+    rig.open_from_trigger();
+    rig.rt.pointer_down(780.0, 690.0);
+    rig.rt.pointer_up(780.0, 690.0);
+    rig.settle();
+    assert!(!rig.rt.state.palette.is_open(), "a press outside closes it");
+    assert_eq!(rig.focused().as_deref(), Some("root/trigger"));
+}
+
+#[test]
+fn a_command_that_focuses_a_field_keeps_it() {
+    let mut rig = FocusRig::new(false);
+    rig.open_from_trigger();
+    rig.run("focus-target");
+    assert!(rig.focused_within("target-input"), "focus stays on the command's field: {:?}", rig.focused());
+}
+
+#[test]
+fn a_command_that_opens_a_pane_keeps_focus_in_it() {
+    let mut rig = FocusRig::new(false);
+    rig.open_from_trigger();
+    rig.run("open-pane");
+    assert!(rig.rt.state.pane);
+    assert!(rig.focused_within("pane-field"), "focus lands in the new pane: {:?}", rig.focused());
+}
+
+#[test]
+fn a_command_asking_no_focus_is_never_pulled_back_to_the_trigger() {
+    // Nothing had focus before the palette opened, so nothing has it after.
+    let mut rig = FocusRig::new(false);
+    rig.open();
+    rig.run("nothing");
+    assert_eq!(rig.focused(), None);
+}
+
+#[test]
+fn restore_focus_on_run_opts_back_into_the_trigger() {
+    let mut rig = FocusRig::new(true);
+    rig.open();
+    rig.run("nothing");
+    assert_eq!(rig.focused().as_deref(), Some("root/trigger"));
+
+    // The command's own focus still wins.
+    rig.open();
+    rig.run("focus-target");
+    assert!(rig.focused_within("target-input"), "{:?}", rig.focused());
+}
+
+#[test]
+fn a_clicked_row_keeps_the_commands_focus_too() {
+    let mut rig = FocusRig::new(false);
+    rig.open_from_trigger();
+    rig.rt.click(&row_key("focus-target"));
+    rig.settle();
+    assert!(!rig.rt.state.palette.is_open());
+    assert!(rig.focused_within("target-input"), "{:?}", rig.focused());
 }
