@@ -1,7 +1,7 @@
 //! Permissions: what Anomaly Studio needs from macOS, each with its state and the one thing to
-//! do about it.
+//! do about it, backed by Undo-capable Sonner toasts.
 
-use anomaly_rune_ui::{Paint, PermissionChecklist, PermissionRow, PermissionStatus, page};
+use anomaly_rune_ui::{Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page};
 use rune::{El, Tx};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize};
 
@@ -10,23 +10,30 @@ use crate::state::{Studio, permissions};
 pub fn render(s: &Studio, p: Paint) -> El {
     let all = s.permissions.iter().all(|status| status.is_granted());
     let accessory = if all {
-        Button::new("Reset").on_press(|s: &mut Studio| s.reset_permissions())
+        Button::new("Reset").on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+            s.reset_permissions();
+            s.toast(Toast::warning("Permissions reset").action("undo-permissions", "Undo"), tx);
+        })
     } else {
         Button::new("Grant all").on_press_tx(|s: &mut Studio, tx: &mut Tx| {
             s.grant_all();
-            s.notify("All permissions granted", tx);
+            s.toast(Toast::success("All permissions granted").action("undo-permissions", "Undo"), tx);
         })
     }
     .variant(ButtonVariant::GhostMuted)
     .control_size(ControlSize::Small)
     .build(p.k)
     .key("permissions-accessory");
+
     let mut checklist = PermissionChecklist::new("system", "System access").accessory(accessory);
     for (index, (permission, status)) in permissions().into_iter().zip(s.permissions).enumerate() {
-        let row = PermissionRow::new(permission.key, permission.icon, permission.title, permission.purpose, status)
-            .build(p, move |s: &mut Studio, _: &mut Tx| s.advance_permission(index));
-        checklist = checklist.row(status, row);
+        checklist = checklist.row(
+            PermissionRow::new(permission.key, permission.icon, permission.title, permission.purpose, status)
+                .highlighted(s.search.is_highlighted(permission.key))
+                .on_action(move |s: &mut Studio, _: &mut Tx| s.advance_permission(index)),
+        );
     }
+
     let note = if s.permissions.contains(&PermissionStatus::NeedsRestart) {
         Callout::info()
             .title("A relaunch finishes the job")

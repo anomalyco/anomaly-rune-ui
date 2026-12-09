@@ -10,7 +10,8 @@ fn every_profile_keeps_its_rails_and_radii_in_order() {
         let r = m.radii;
         assert!(r.xs < r.sm && r.sm < r.md && r.md < r.lg && r.lg < r.xl, "{profile:?}: {r:?}");
         assert_eq!(m.title_rail(), m.row_px + m.icon_lead);
-        assert!(m.card_w(WINDOW.min.0) > 480.0, "{profile:?}: cards stay usable at the smallest window");
+        assert!(m.card_w(860.0) > 480.0, "{profile:?}: desktop cards stay usable at 860 pt");
+        assert!(m.compact_card_w(WINDOW.min.0) >= 440.0, "{profile:?}: compact cards stay usable at smallest window");
         assert_eq!(m.card_w(4000.0), m.content_max);
     }
 }
@@ -34,20 +35,24 @@ fn density_reads_as_density() {
 }
 
 #[test]
-fn modal_widths_step_up_and_fit_the_smallest_window() {
+fn modal_widths_step_up_and_fit_their_target_windows() {
     assert!(ModalWidth::Narrow.px() < ModalWidth::Medium.px());
     assert!(ModalWidth::Medium.px() < ModalWidth::Wide.px());
-    assert!(ModalWidth::Wide.px() + 2.0 * MODAL.margin <= WINDOW.min.0);
+    assert!(ModalWidth::Narrow.px() + 2.0 * MODAL.margin <= WINDOW.min.0);
+    assert!(ModalWidth::Wide.px() + 2.0 * MODAL.margin <= 860.0);
 }
 
 #[test]
-fn kits_carry_the_profile_radii_for_both_appearances() {
+fn kits_carry_the_profile_radii_and_button_metrics_for_both_appearances() {
     for dark in [false, true] {
         for profile in DensityProfile::ALL {
             let k = kit(dark, profile);
             let r = profile.metrics().radii;
             assert_eq!(k.dark, dark);
             assert_eq!((k.radius.sm, k.radius.md, k.radius.lg, k.radius.xl), (r.sm, r.md, r.lg, r.xl));
+            let large_btn = k.metrics.button.expect("button metrics configured").large;
+            assert_eq!(large_btn.padding_x, 12.0);
+            assert_eq!(large_btn.radius, r.md);
             assert!(k.segments_fit_labels && k.popover_escape);
             assert!(std::ptr::eq(k, kit(dark, profile)), "the kit is built once");
         }

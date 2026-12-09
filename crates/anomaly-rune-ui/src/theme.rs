@@ -140,9 +140,16 @@ impl Metrics {
         self.row_px + self.icon_lead
     }
 
-    /// The width cards get in a window `width` wide.
+    /// The width cards get in a full-sidebar window `width` wide.
     pub const fn card_w(self, width: f32) -> f32 {
         let room = width - self.sidebar_w - self.panel_inset - 2.0 * self.card_edge();
+        if room > self.content_max { self.content_max } else { room }
+    }
+
+    /// The width cards get in a compact-nav window (`< 800` pt wide), where the sidebar has
+    /// collapsed into a top bar and the panel spans the full window width.
+    pub const fn compact_card_w(self, width: f32) -> f32 {
+        let room = width - 2.0 * self.panel_inset - 2.0 * self.card_edge();
         if room > self.content_max { self.content_max } else { room }
     }
 }
@@ -217,13 +224,18 @@ pub const WORKSPACE: Metrics = Metrics {
 };
 
 /// The settings window: the size it opens at and the smallest it gets.
+/// Below [`ShellLayout::COMPACT_NAV_WIDTH`] (`800` pt) the sidebar collapses to a top bar;
+/// below [`ShellLayout::STACKED_ROW_WIDTH`] (`520` pt) settings rows stack controls below copy.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
     pub size: (f32, f32),
     pub min: (f32, f32),
 }
 
-pub const WINDOW: Window = Window { size: (980.0, 680.0), min: (860.0, 580.0) };
+pub const WINDOW: Window = Window { size: (980.0, 680.0), min: (520.0, 480.0) };
+
+/// Full-sidebar reference width used to check desktop rail invariants.
+const DESKTOP_REF_W: f32 = 860.0;
 
 /// A modal's width. A modal is a small page and reuses the page's rails: cards at the card
 /// edge, its title and footer on the text rail.
@@ -277,8 +289,12 @@ const fn profile_holds(m: Metrics) -> bool {
         && m.row_h_described > m.row_h
         && m.row_h > m.row_h_compact
         && m.radii.ascending()
-        // A Medium modal clears the sidebar over the content panel at the smallest window.
-        && ModalWidth::Medium.px() + 2.0 * MODAL.margin <= WINDOW.min.0 - m.sidebar_w - m.panel_inset
+        // A Medium modal clears the sidebar over the content panel at desktop width.
+        && ModalWidth::Medium.px() + 2.0 * MODAL.margin <= DESKTOP_REF_W - m.sidebar_w - m.panel_inset
+        // A Narrow modal fits inside the smallest compact window with full margin.
+        && ModalWidth::Narrow.px() + 2.0 * MODAL.margin <= WINDOW.min.0
+        // Compact cards stay usable at the smallest window.
+        && m.compact_card_w(WINDOW.min.0) >= 440.0
         // A small tray of keys fits inside a one-line row.
         && crate::keycaps::KeySize::Small.tray_h() <= m.row_h
         // Cards stop at the content width in a wide window.
@@ -287,10 +303,10 @@ const fn profile_holds(m: Metrics) -> bool {
 const _: () = assert!(profile_holds(UTILITY));
 const _: () = assert!(profile_holds(VAULT));
 const _: () = assert!(profile_holds(WORKSPACE));
-// Utility is Hex's and Spaceman's page: a 16-point card edge, 600-point cards at the smallest
-// window, and a keycap tray exactly as tall as a sidebar item.
+// Utility is Hex's and Spaceman's page: a 16-point card edge, 600-point cards at desktop
+// reference width, and a keycap tray exactly as tall as a sidebar item.
 const _: () = assert!(UTILITY.card_edge() == 16.0);
-const _: () = assert!(UTILITY.card_w(WINDOW.min.0) == 600.0);
+const _: () = assert!(UTILITY.card_w(DESKTOP_REF_W) == 600.0);
 const _: () = assert!(crate::keycaps::KeySize::Small.tray_h() == UTILITY.row_h_compact);
 const _: () = assert!(WINDOW.size.0 >= WINDOW.min.0 && WINDOW.size.1 >= WINDOW.min.1);
 
@@ -312,6 +328,12 @@ pub fn build(dark: bool, profile: DensityProfile) -> Kit {
     k.segments_fit_labels = true;
     let segmented = k.metrics.segmented.unwrap_or_else(|| rune_kit::SegmentedMetrics::kit(&k));
     k.metrics.segmented = Some(rune_kit::SegmentedMetrics { padding_x: profile.metrics().segment_px, ..segmented });
+    // Anomaly's large push buttons sit on the profile's md corner with 12 pt side padding, so
+    // call sites never patch `.px(12.0).radius(p.m.radii.md)` after building a button.
+    let mut buttons = k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(&k));
+    buttons.large.padding_x = 12.0;
+    buttons.large.radius = profile.metrics().radii.md;
+    k.metrics.button = Some(buttons);
     // Popovers close on Escape wherever focus is, as menus and modals do.
     k.popover_escape = true;
     k
@@ -346,8 +368,31 @@ const HEADLINE: TextStyle = TextStyle::new(22.0, 600.0).lh(28.0).tracking(-0.3);
 /// A section label's line: the label's own height, so its card sits `label_gap` under it.
 pub const SECTION_LABEL_LINE: f32 = 16.0;
 
-/// Everything a component needs to paint itself: the kit, the density's rails and a device
-/// hairline.
+/// Responsive breakpoints measured from Rune's layout tree without rebuilding on every resize
+/// pixel: zero-capturing [`rune::Cx::layout_with`] closures only re-run the view on crossings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ShellLayout {
+    /// Window width `< 800` pt: the sidebar collapses into a compact horizontal top bar.
+    pub compact_nav: bool,
+    /// Pane body width `< 520` pt: settings rows stack controls neatly beneath copy.
+    pub stacked_rows: bool,
+}
+
+impl ShellLayout {
+    pub const COMPACT_NAV_WIDTH: f32 = 800.0;
+    pub const STACKED_ROW_WIDTH: f32 = 520.0;
+
+    /// Measures breakpoints from `cx` using zero-capturing `layout_with` reads so normal resizing
+    /// within a bucket causes zero view rebuilds.
+    pub fn measure<S>(cx: &rune::Cx<S>) -> Self {
+        let compact_nav = cx.layout_with("window", |r| r[2] < Self::COMPACT_NAV_WIDTH).unwrap_or(false);
+        let stacked_rows = cx.layout_with("body", |r| r[2] < Self::STACKED_ROW_WIDTH).unwrap_or(false);
+        Self { compact_nav, stacked_rows }
+    }
+}
+
+/// Everything a component needs to paint itself: the kit, the density's rails, a device
+/// hairline, responsive breakpoints, and motion preference.
 #[derive(Clone, Copy, Debug)]
 pub struct Paint {
     pub k: &'static Kit,
@@ -355,12 +400,41 @@ pub struct Paint {
     pub profile: DensityProfile,
     /// One device pixel, in points.
     pub hair: f32,
+    pub layout: ShellLayout,
+    pub reduced_motion: bool,
 }
 
 impl Paint {
     pub fn new(dark: bool, profile: DensityProfile, scale: f32) -> Self {
         let scale = if scale > 0.0 { scale } else { 1.0 };
-        Self { k: kit(dark, profile), m: profile.metrics(), profile, hair: 1.0 / scale }
+        Self {
+            k: kit(dark, profile),
+            m: profile.metrics(),
+            profile,
+            hair: 1.0 / scale,
+            layout: ShellLayout::default(),
+            reduced_motion: false,
+        }
+    }
+
+    /// Preferred entry point in a view: reads system appearance (unless overridden by `dark`),
+    /// display scale, responsive breakpoints, and Reduce Motion from `cx`.
+    pub fn from_cx<S>(cx: &rune::Cx<S>, dark: Option<bool>, profile: DensityProfile) -> Self {
+        let dark = dark.unwrap_or_else(|| cx.system_dark());
+        let mut p = Self::new(dark, profile, cx.env().scale);
+        p.layout = ShellLayout::measure(cx);
+        p.reduced_motion = cx.is_reduced_motion();
+        p
+    }
+
+    pub fn with_layout(mut self, layout: ShellLayout) -> Self {
+        self.layout = layout;
+        self
+    }
+
+    pub fn with_reduced_motion(mut self, reduced: bool) -> Self {
+        self.reduced_motion = reduced;
+        self
     }
 
     pub fn dark(self) -> bool {
@@ -469,7 +543,7 @@ impl Paint {
 
     /// The raised card surface on any element.
     pub fn surface(self, element: El) -> El {
-        let mut element = element.fill(self.k.c.bg_base).radius(self.m.radii.lg);
+        let mut element = element.fill(self.k.c.bg_base).radius(self.m.radii.lg).continuous_corners();
         for shadow in self.k.shadow_layers(&self.k.elevation.raised) {
             element = element.box_shadow(shadow);
         }

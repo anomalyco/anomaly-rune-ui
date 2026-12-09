@@ -1,56 +1,59 @@
-//! Modals: launch the three widths over either scrim, and the modals themselves.
+//! Modals: launch the three widths over either scrim (`ContentInset` scopes isolation to the
+//! panel so the sidebar stays genuinely live!), with alertdialog confirmation and focus return.
 
-use anomaly_rune_ui::{ModalPanel, ModalWidth, Paint, ScrimBounds, SettingsCard, SettingsRow, SettingsSection, modal_sheet, page};
+use anomaly_rune_ui::{
+    ModalPanel, ModalSheet, ModalWidth, Paint, ScrimBounds, SettingsCard, SettingsRow,
+    SettingsSection, Toast, page,
+};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind, SegmentedControl, TextInput};
 use rune_theme_opencode::icons;
 
 use crate::state::{ModalKind, PRIMARY, Studio};
 
-fn button(label: &str, variant: ButtonVariant) -> Button {
-    Button::new(label).variant(variant).control_size(ControlSize::Large)
-}
-
-fn push(p: Paint, b: Button, key: &str) -> El {
-    b.build(p.k).px(12.0).radius(p.m.radii.md).key(key.to_owned())
-}
-
 pub fn render(s: &Studio, p: Paint) -> El {
-    let open = |kind: ModalKind, key: &str| {
-        push(p, button("Open", ButtonVariant::Neutral).on_press(move |s: &mut Studio| s.open_modal(kind)), key)
+    let open = |kind: ModalKind| {
+        Button::new("Open")
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Large)
+            .on_press(move |s: &mut Studio| s.open_modal(kind))
+            .build(p.k)
+            .key(kind.trigger_key())
     };
     let presentations = SettingsSection::new("presentations", "Presentations")
         .row(
             SettingsRow::new("confirm", "Confirmation")
                 .icon(&icons::CIRCLE_EXCLAMATION)
-                .description("Narrow · 460. A question with one way out.")
-                .control(open(ModalKind::Confirm, "open-confirm"))
+                .description("Narrow · 460. Alert dialog; outside clicks won't dismiss.")
+                .control(open(ModalKind::Confirm))
                 .build(p),
         )
         .row(
             SettingsRow::new("form", "Form")
                 .icon(&icons::EDIT)
-                .description("Medium · 560. A card of fields on the page's rails.")
-                .control(open(ModalKind::Form, "open-form"))
+                .description("Medium · 560. A card of fields with focus shield on empty clicks.")
+                .control(open(ModalKind::Form))
                 .build(p),
         )
         .row(
             SettingsRow::new("reference", "Reference")
                 .icon(&rune_kit::glyphs::KEYBOARD)
                 .description("Wide · 640. Two columns of shortcuts.")
-                .control(open(ModalKind::Reference, "open-reference"))
+                .control(open(ModalKind::Reference))
                 .build(p),
         );
     let scrim = SegmentedControl::new(&["Content inset", "Full window"], Some(usize::from(s.scrim == ScrimBounds::Window)))
         .fit()
-        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.scrim = if index == 1 { ScrimBounds::Window } else { ScrimBounds::ContentInset })
+        .on_pick(|s: &mut Studio, index, _: &mut Tx| {
+            s.scrim = if index == 1 { ScrimBounds::Window } else { ScrimBounds::ContentInset };
+        })
         .build(p.k)
         .key("scrim-control");
     let scrims = SettingsSection::new("scrim", "Scrim").row(
         SettingsRow::new("scrim-row", "Covers")
             .icon(&icons::LAYOUT_LEFT_PARTIAL)
             .description(match s.scrim {
-                ScrimBounds::ContentInset => "The pane only: the sidebar stays in view.",
+                ScrimBounds::ContentInset => "The pane only: the sidebar stays visible and interactive.",
                 ScrimBounds::Window => "The whole window, sidebar included.",
             })
             .control(scrim)
@@ -71,53 +74,96 @@ pub fn mount(s: &Studio, p: Paint, layer: &mut Vec<El>) {
         ModalKind::Form => form(s, p),
         ModalKind::Reference => reference(p),
     };
-    modal_sheet(p, "modal", panel, s.scrim, close, layer);
+    ModalSheet::new("modal", panel)
+        .bounds(s.scrim)
+        .click_outside(kind != ModalKind::Confirm)
+        .focus_return(kind.trigger_key())
+        .on_close(close)
+        .mount(p, layer);
 }
 
 fn confirm(p: Paint) -> El {
-    ModalPanel::new("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
+    ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
         .description("You'll stay signed in on your other devices. Drafts on this Mac are kept.")
-        .button(push(p, button("Cancel", ButtonVariant::Neutral).on_press(close), "cancel"))
-        .button(push(
-            p,
-            button("Sign Out", ButtonVariant::Danger).on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                s.modal = None;
-                s.notify("Signed out (not really)", tx);
-            }),
-            "sign-out",
-        ))
+        .button(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Large)
+                .on_press(close)
+                .build(p.k)
+                .key("cancel"),
+        )
+        .button(
+            Button::new("Sign Out")
+                .variant(ButtonVariant::Danger)
+                .control_size(ControlSize::Large)
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.modal = None;
+                    s.toast(Toast::warning("Signed out (demo)").description("Your local drafts are untouched."), tx);
+                })
+                .build(p.k)
+                .key("sign-out"),
+        )
         .build(p)
 }
 
 fn form(s: &Studio, p: Paint) -> El {
     let f = &s.form;
     let field = |key: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut rune::TextEdit| {
-        TextInput::new(edit).placeholder(placeholder.to_owned()).width(Some(260.0)).on_edit(access).build(p.k).key(key.to_owned())
+        TextInput::new(edit)
+            .placeholder(placeholder.to_owned())
+            .width(Some(260.0))
+            .on_edit(access)
+            .build(p.k)
+            .key(key.to_owned())
     };
     let card = SettingsCard::new("form-card")
-        .row(SettingsRow::new("name-row", "Name").control(field("name-field", &f.name, "Workspace name", |s| &mut s.form.name)).build(p))
-        .row(SettingsRow::new("note-row", "Description").control(field("note-field", &f.note, "Optional", |s| &mut s.form.note)).build(p))
+        .row(
+            SettingsRow::new("name-row", "Name")
+                .control(field("name-field", &f.name, "Workspace name", |s| &mut s.form.name))
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("note-row", "Description")
+                .control(field("note-field", &f.note, "Optional", |s| &mut s.form.note))
+                .build(p),
+        )
         .row(
             SettingsRow::new("notify-row", "Tell collaborators")
                 .description("They'll see the new name next time they open it.")
-                .switch(p, f.notify)
-                .build(p)
-                .on_press(|s: &mut Studio| s.form.notify = !s.form.notify),
+                .switch(f.notify, |s: &mut Studio, on| s.form.notify = on)
+                .build(p),
         );
     let empty = f.name.text.trim().is_empty();
     ModalPanel::new("form-modal", "Rename workspace", ModalWidth::Medium)
         .body(card.build(p))
-        .footer_lead(text("Names are visible to everyone in the workspace.").font(p.description()).color(p.faint()).wrap())
-        .button(push(p, button("Cancel", ButtonVariant::Neutral).on_press(close), "cancel"))
-        .button(push(
-            p,
-            button("Save", ButtonVariant::Contrast).disabled(empty).on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                s.modal = None;
-                let name = s.form.name.text.trim().to_owned();
-                s.notify(format!("Renamed to “{name}”"), tx);
-            }),
-            "save",
-        ))
+        .footer_lead(
+            text("Names are visible to everyone in the workspace.")
+                .font(p.description())
+                .color(p.faint())
+                .wrap(),
+        )
+        .button(
+            Button::new("Cancel")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Large)
+                .on_press(close)
+                .build(p.k)
+                .key("cancel"),
+        )
+        .button(
+            Button::new("Save")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Large)
+                .disabled(empty)
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.modal = None;
+                    let name = s.form.name.text.trim().to_owned();
+                    s.toast(Toast::success(format!("Renamed to “{name}”")), tx);
+                })
+                .build(p.k)
+                .key("save"),
+        )
         .build(p)
 }
 
@@ -146,15 +192,36 @@ fn reference(p: Paint) -> El {
         .key("reference-columns")
         .gap(12.0)
         .items_start()
-        .child(column("reference-app", "App", &[("Quick Jump", &[PRIMARY, "K"]), ("Settings", &[PRIMARY, ","]), ("Close window", &[PRIMARY, "W"]), ("Quit", &[PRIMARY, "Q"])]))
+        .child(column(
+            "reference-app",
+            "App",
+            &[
+                ("Quick Jump", &[PRIMARY, "K"]),
+                ("Settings", &[PRIMARY, ","]),
+                ("Close window", &[PRIMARY, "W"]),
+                ("Quit", &[PRIMARY, "Q"]),
+            ],
+        ))
         .child(column(
             "reference-panes",
             "Panes",
-            &[("General", &[PRIMARY, "1"]), ("Shortcuts", &[PRIMARY, "2"]), ("Appearance", &[PRIMARY, "3"]), ("Permissions", &[PRIMARY, "4"])],
+            &[
+                ("General", &[PRIMARY, "1"]),
+                ("Shortcuts", &[PRIMARY, "2"]),
+                ("Appearance", &[PRIMARY, "3"]),
+                ("Permissions", &[PRIMARY, "4"]),
+            ],
         ));
     ModalPanel::new("reference-modal", "Keyboard shortcuts", ModalWidth::Wide)
         .body(body)
         .footer_lead(text("Press Esc to close.").font(p.description()).color(p.faint()))
-        .button(push(p, button("Done", ButtonVariant::Contrast).on_press(close), "done"))
+        .button(
+            Button::new("Done")
+                .variant(ButtonVariant::Contrast)
+                .control_size(ControlSize::Large)
+                .on_press(close)
+                .build(p.k)
+                .key("done"),
+        )
         .build(p)
 }

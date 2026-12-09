@@ -1,11 +1,10 @@
-//! ⌘K: a command palette over the window. Type to search every command by its title or an
-//! alias, ↑↓ move, ↵ runs, Esc (or ⌘K again) closes. With nothing typed, recent commands come
-//! first and the rest are grouped; once something is typed the best match leads, its matching
-//! letters bright.
+//! ⌘K: a command palette over the window. Type to search every command by title, subtitle or
+//! alias, ↑↓ / Ctrl+N / Ctrl+P / PageUp / PageDown move, ↵ runs (or drills into a submenu step),
+//! Backspace on an empty query pops a step, and Esc closes.
 
 use std::rc::Rc;
 
-use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, Span, SpringPair, TextEdit, Transition, Tx, col, el, icon, rich, row, text};
+use rune::{Color, El, ScrollSpec, Span, SpringPair, Transition, Tx, TxHandler, col, el, icon, rich, row, text};
 use rune_kit::{Keybind, TextInput};
 
 use crate::theme::Paint;
@@ -26,223 +25,24 @@ const HEADING_H: f32 = 26.0;
 const ROWS_MAX_H: f32 = 352.0;
 /// How far down the window the card starts.
 const TOP: f32 = 88.0;
-/// Recent commands kept, newest first.
-pub const RECENT_LIMIT: usize = 4;
-/// The section recent commands are listed under.
-pub const RECENT: &str = "Recent";
 
 const _: () = assert!(ROW_RADIUS == 8.0);
 const _: () = assert!(ROW_H + 2.0 * PAD < HEAD_H);
 
 mod rank;
+mod state;
 
 pub use rank::Match;
 pub use rank::rank;
-use rank::fold;
-
-/// One command.
-#[derive(Clone, Debug)]
-pub struct PaletteItem {
-    /// Stable, unique: what [`PaletteKey::Run`] and the recents keep.
-    pub id: String,
-    pub title: String,
-    /// The group it's listed under while nothing is typed.
-    pub group: String,
-    pub subtitle: Option<String>,
-    pub icon: Option<&'static Icon>,
-    pub keys: Vec<String>,
-    /// Other words for it ("prefs" for Settings), matched but never shown.
-    pub aliases: Vec<String>,
-}
-
-impl PaletteItem {
-    pub fn new(id: impl Into<String>, title: impl Into<String>, group: impl Into<String>) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            group: group.into(),
-            subtitle: None,
-            icon: None,
-            keys: Vec::new(),
-            aliases: Vec::new(),
-        }
-    }
-
-    pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
-        self.subtitle = Some(subtitle.into());
-        self
-    }
-
-    pub fn icon(mut self, glyph: &'static Icon) -> Self {
-        self.icon = Some(glyph);
-        self
-    }
-
-    pub fn keys(mut self, keys: &[&str]) -> Self {
-        self.keys = keys.iter().map(|k| (*k).to_owned()).collect();
-        self
-    }
-
-    pub fn aliases(mut self, aliases: &[&str]) -> Self {
-        self.aliases = aliases.iter().map(|a| (*a).to_owned()).collect();
-        self
-    }
-}
-
-/// One listed command: which item, the section it's under (empty while ranked) and the
-/// characters of its title the query matched.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub item: usize,
-    pub section: String,
-    pub indices: Vec<usize>,
-}
-
-/// What the palette lists for `query`: with nothing typed, `recents` (newest first) then the
-/// rest by group in the order groups first appear; otherwise every match, best first.
-pub fn search(items: &[PaletteItem], query: &str, recents: &[String]) -> Vec<Hit> {
-    if fold(query).is_empty() {
-        let recent: Vec<usize> =
-            recents.iter().filter_map(|id| items.iter().position(|item| item.id == *id)).collect();
-        let mut groups: Vec<&str> = Vec::new();
-        for item in items {
-            if !groups.contains(&item.group.as_str()) {
-                groups.push(&item.group);
-            }
-        }
-        let hit = |item: usize, section: &str| Hit { item, section: section.to_owned(), indices: Vec::new() };
-        let mut hits: Vec<Hit> = recent.iter().map(|&i| hit(i, RECENT)).collect();
-        for group in groups {
-            hits.extend(
-                (0..items.len()).filter(|i| items[*i].group == group && !recent.contains(i)).map(|i| hit(i, group)),
-            );
-        }
-        return hits;
-    }
-    let mut ranked: Vec<(u32, Hit)> = items
-        .iter()
-        .enumerate()
-        .filter_map(|(i, item)| {
-            rank(query, &item.title, &item.aliases)
-                .map(|m| (m.score, Hit { item: i, section: String::new(), indices: m.indices }))
-        })
-        .collect();
-    ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-    ranked.into_iter().map(|(_, hit)| hit).collect()
-}
-
-/// What a key did in the palette.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PaletteKey {
-    /// Not the palette's: let it edit the search.
-    Pass,
-    /// The highlight moved to this row.
-    Moved(usize),
-    /// Run this command; the palette has already closed and recorded it.
-    Run(String),
-    /// The palette closed.
-    Close,
-}
-
-/// The palette's state: open or not, the search, the highlighted row and recent commands.
-#[derive(Clone, Debug, Default)]
-pub struct PaletteState {
-    pub query: TextEdit,
-    selected: usize,
-    open: bool,
-    recents: Vec<String>,
-}
-
-impl PaletteState {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Opens on an empty search with the first row highlighted and the search focused.
-    pub fn open(&mut self) {
-        self.open = true;
-        self.query = TextEdit::default();
-        self.query.focused = true;
-        self.selected = 0;
-    }
-
-    pub fn close(&mut self) {
-        self.open = false;
-        self.query.focused = false;
-    }
-
-    pub fn toggle(&mut self) {
-        if self.open { self.close() } else { self.open() }
-    }
-
-    /// The highlighted row among `count`.
-    pub fn selected(&self, count: usize) -> Option<usize> {
-        (count > 0).then(|| self.selected.min(count - 1))
-    }
-
-    pub fn select(&mut self, index: usize) {
-        self.selected = index;
-    }
-
-    /// Moves the highlight `by` rows, wrapping at either end.
-    pub fn step(&mut self, by: isize, count: usize) -> Option<usize> {
-        let at = self.selected(count)?;
-        let next = (at as isize + by).rem_euclid(count as isize) as usize;
-        self.selected = next;
-        Some(next)
-    }
-
-    /// The search changed: the best match leads again.
-    pub fn query_changed(&mut self) {
-        self.selected = 0;
-    }
-
-    pub fn recents(&self) -> &[String] {
-        &self.recents
-    }
-
-    /// Keeps `id` as the newest recent command.
-    pub fn record(&mut self, id: &str) {
-        self.recents.retain(|r| r != id);
-        self.recents.insert(0, id.to_owned());
-        self.recents.truncate(RECENT_LIMIT);
-    }
-
-    /// Records `id` and closes: what running a command does to the palette.
-    pub fn ran(&mut self, id: &str) {
-        self.record(id);
-        self.close();
-    }
-
-    pub fn hits(&self, items: &[PaletteItem]) -> Vec<Hit> {
-        search(items, &self.query.text, &self.recents)
-    }
-
-    /// A key while the search has focus.
-    pub fn key(&mut self, ev: &KeyEvent, items: &[PaletteItem]) -> PaletteKey {
-        let plain = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt;
-        if ev.key == Key::Escape || ev.is_command('k') {
-            self.close();
-            return PaletteKey::Close;
-        }
-        let hits = self.hits(items);
-        match ev.key {
-            Key::Up | Key::Down if plain => {
-                let by = if ev.key == Key::Down { 1 } else { -1 };
-                self.step(by, hits.len()).map_or(PaletteKey::Pass, PaletteKey::Moved)
-            }
-            Key::Enter if plain => match self.selected(hits.len()).and_then(|at| hits.get(at)) {
-                Some(hit) => {
-                    let id = items[hit.item].id.clone();
-                    self.ran(&id);
-                    PaletteKey::Run(id)
-                }
-                None => PaletteKey::Pass,
-            },
-            _ => PaletteKey::Pass,
-        }
-    }
-}
+pub use rank::rank_with_subtitle;
+pub use state::Hit;
+pub use state::PaletteItem;
+pub use state::PaletteKey;
+pub use state::PaletteState;
+pub use state::PaletteStep;
+pub use state::RECENT;
+pub use state::RECENT_LIMIT;
+pub use state::search;
 
 /// A row's element key.
 pub fn row_key(id: &str) -> String {
@@ -260,6 +60,7 @@ pub struct CommandPalette<S> {
     access: Access<S>,
     run: Run<S>,
     placeholder: String,
+    focus_return: Option<String>,
 }
 
 impl<S: 'static> CommandPalette<S> {
@@ -275,6 +76,7 @@ impl<S: 'static> CommandPalette<S> {
             access: Rc::new(access),
             run: Rc::new(run),
             placeholder: "Search commands…".to_owned(),
+            focus_return: None,
         }
     }
 
@@ -283,17 +85,36 @@ impl<S: 'static> CommandPalette<S> {
         self
     }
 
+    /// Element key that receives focus back when the palette closes.
+    pub fn focus_return(mut self, key: impl Into<String>) -> Self {
+        let key = key.into();
+        if !key.trim().is_empty() {
+            self.focus_return = Some(key);
+        }
+        self
+    }
+
     /// The card alone.
     pub fn build(self, p: Paint) -> El {
         let k = p.k;
         let c = &k.c;
+        let active_items = self.state.active_items(&self.items);
         let hits = self.state.hits(&self.items);
         let selected = self.state.selected(hits.len());
+        let active_row = selected.and_then(|at| hits.get(at)).map(|h| row_key(&active_items[h.item].id));
+        let placeholder = self
+            .state
+            .breadcrumbs()
+            .last()
+            .map_or_else(|| self.placeholder.clone(), |step| step.placeholder.clone());
+
         let (access, items, run) = (Rc::clone(&self.access), Rc::clone(&self.items), Rc::clone(&self.run));
         let (edit, change) = (Rc::clone(&self.access), Rc::clone(&self.access));
-        let search = TextInput::new(&self.state.query)
+
+        let mut search = TextInput::new(self.state.query())
             .plain()
-            .placeholder(self.placeholder.clone())
+            .autofocus()
+            .placeholder(placeholder)
             .leading_icon(k.glyph.search)
             .leading_icon_size(16.0)
             .width(None)
@@ -301,33 +122,68 @@ impl<S: 'static> CommandPalette<S> {
             .on_change(move |s: &mut S, _| change(s).query_changed())
             .on_key(move |s: &mut S, ev, tx| match access(s).key(ev, &items) {
                 PaletteKey::Pass => false,
-                PaletteKey::Moved(at) => {
-                    let hits = access(s).hits(&items);
-                    if let Some(hit) = hits.get(at) {
-                        tx.scroll_into_view(row_key(&items[hit.item].id));
-                    }
+                PaletteKey::Moved { id, .. } => {
+                    tx.local_only();
+                    tx.scroll_into_view(row_key(&id));
                     true
                 }
                 PaletteKey::Run(id) => {
                     run(s, &id, tx);
                     true
                 }
+                PaletteKey::PopStep => {
+                    tx.local_only();
+                    true
+                }
                 PaletteKey::Close => true,
             })
             .build(k)
             .key("palette-search")
+            .role("combobox")
             .label("Search commands")
-            .grow(1.0);
-        let head = row()
+            .expanded(true)
+            .controls("palette-rows")
+            .grow(1.0)
+            .min_w(0.0);
+        if let Some(active_id) = active_row {
+            search = search.active_descendant(active_id);
+        }
+
+        let crumbs = self.state.breadcrumbs();
+        let mut head = row()
             .key("palette-head")
             .w_full()
             .h(HEAD_H)
-            .pl(PAD)
+            .pl(PAD + if crumbs.is_empty() { 0.0 } else { 6.0 })
             .pr(PAD + 10.0)
-            .gap(8.0)
-            .center_y()
-            .child(search)
-            .child(Keybind::new(&["esc"]).build(k));
+            .gap(6.0)
+            .center_y();
+        for (depth, step) in crumbs.iter().enumerate() {
+            let pop = Rc::clone(&self.access);
+            head = head.child(
+                k.interactive(
+                    row()
+                        .key(format!("palette-crumb-{depth}"))
+                        .role("button")
+                        .label(format!("Back from {}", step.title))
+                        .h(22.0)
+                        .px(8.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(p.m.radii.sm)
+                        .continuous_corners()
+                        .fill(c.layer_02)
+                        .on_press_tx(move |s: &mut S, tx: &mut Tx| {
+                            pop(s).pop_step();
+                            tx.local_only();
+                        })
+                        .child(text(step.title.clone()).font(p.tag()).color(p.text()).a11y_hidden())
+                        .child(icon(k.glyph.caret_right, 12.0).color(c.icon_faint).a11y_hidden()),
+                ),
+            );
+        }
+        head = head.child(search).child(Keybind::new(&["esc"]).build(k));
+
         let mut rows = col().key("palette-rows").role("listbox").label("Commands").w_full().padding(PAD).gap(1.0);
         let mut section = None;
         for (at, hit) in hits.iter().enumerate() {
@@ -335,22 +191,25 @@ impl<S: 'static> CommandPalette<S> {
                 section = Some(hit.section.as_str());
                 rows = rows.child(heading(p, &hit.section));
             }
-            rows = rows.child(self.row(p, at, hit, selected == Some(at)));
+            rows = rows.child(self.row(p, active_items, at, hit, selected == Some(at)));
         }
         if hits.is_empty() {
             rows = rows.child(
                 row().key("palette-empty").w_full().h(ROW_H * 2.0).center().child(
-                    text(format!("No commands match “{}”", self.state.query.text.trim()))
+                    text(format!("No commands match “{}”", self.state.query().text.trim()))
                         .font(p.row_title())
                         .color(p.faint()),
                 ),
             );
         }
+
+        let in_step = !crumbs.is_empty();
         let card = col()
             .key("palette")
             .role("dialog")
             .label("Command palette")
-            .w(WIDTH)
+            .w_full()
+            .max_w(WIDTH)
             .shrink()
             .min_h(0.0)
             .radius(RADIUS)
@@ -360,26 +219,44 @@ impl<S: 'static> CommandPalette<S> {
             .preserve_focus_on_press(true)
             .child(head)
             .child(rule(p, "palette-rule-top"))
-            .child(col().key("palette-scroll").w_full().max_h(ROWS_MAX_H).scroll(ScrollSpec { stick_bottom: false }).child(rows))
+            .child(
+                col()
+                    .key("palette-scroll")
+                    .w_full()
+                    .max_h(ROWS_MAX_H)
+                    .scroll(ScrollSpec { stick_bottom: false })
+                    .child(rows),
+            )
             .child(rule(p, "palette-rule-foot"))
-            .child(footer(p, hits.len()));
+            .child(footer(p, hits.len(), in_step));
         k.elevate(card, &k.elevation.overlay)
     }
 
-    fn row(&self, p: Paint, at: usize, hit: &Hit, on: bool) -> El {
+    fn row(&self, p: Paint, active_items: &[PaletteItem], at: usize, hit: &Hit, on: bool) -> El {
         let c = &p.k.c;
-        let item = &self.items[hit.item];
-        let searching = !self.state.query.text.trim().is_empty();
+        let item = &active_items[hit.item];
+        let searching = !self.state.query().text.trim().is_empty();
         let (hover, press) = (Rc::clone(&self.access), Rc::clone(&self.access));
         let run = Rc::clone(&self.run);
         let id = item.id.clone();
+        let submenu = item.submenu;
+
         let title = rich(item.title.clone(), highlight(&item.title, &hit.indices, c.text_base))
             .key("title")
             .font(p.row_title())
             .color(if searching { c.text_muted } else { c.text_base })
             .truncate()
             .a11y_hidden();
-        row()
+
+        let trailing = if submenu {
+            Some(icon(p.k.glyph.caret_right, 14.0).key("submenu").color(c.icon_faint).a11y_hidden())
+        } else if !item.keys.is_empty() {
+            Some(Keybind::new(&item.keys).build(p.k).key("keys").a11y_hidden())
+        } else {
+            None
+        };
+
+        let mut built = row()
             .key(row_key(&item.id))
             .role("option")
             .label(item.title.clone())
@@ -392,28 +269,44 @@ impl<S: 'static> CommandPalette<S> {
             .continuous_corners()
             .center_y()
             .fill(if on { c.layer_03 } else { Color::TRANSPARENT })
-            .on_hover(move |s: &mut S| hover(s).select(at))
+            .on_hover_handler(TxHandler::new(move |s: &mut S, tx: &mut Tx| {
+                let st = hover(s);
+                if st.selected(usize::MAX) == Some(at) {
+                    tx.live_only();
+                } else {
+                    tx.local_only();
+                    st.select(at);
+                }
+            }))
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
-                press(s).ran(&id);
+                if !submenu {
+                    press(s).ran(&id);
+                }
                 run(s, &id, tx);
             })
             .child(match item.icon {
-                Some(glyph) => icon(glyph, 16.0).key("icon").color(if on { c.icon_base } else { c.icon_muted }),
-                None => el().key("icon").size(16.0, 16.0),
+                Some(glyph) => {
+                    icon(glyph, 16.0).key("icon").color(if on { c.icon_base } else { c.icon_muted }).a11y_hidden()
+                }
+                None => el().key("icon").size(16.0, 16.0).a11y_hidden(),
             })
             .child(title.shrink())
             .children(item.subtitle.clone().map(|sub| {
                 text(sub).key("subtitle").font(p.description()).color(p.faint()).shrink().truncate().a11y_hidden()
             }))
             .child(el().key("space").grow(1.0))
-            .children((!item.keys.is_empty()).then(|| Keybind::new(&item.keys).build(p.k).key("keys")))
+            .children(trailing);
+        if let Some(ref sub) = item.subtitle {
+            built = built.description(sub.clone());
+        }
+        built
     }
 
     /// Mounts the card on `layer` over a light scrim, near the top of the window. A press
     /// outside or Escape closes it.
     pub fn mount(self, p: Paint, layer: &mut Vec<El>) {
-        let close = Rc::clone(&self.access);
         let dismiss = Rc::clone(&self.access);
+        let focus_return = self.focus_return.clone();
         let springs = SpringPair::new(p.k.motion.overlay, p.k.motion.overlay);
         let card = self.build(p);
         let scrim = p.k.c.scrim;
@@ -422,10 +315,13 @@ impl<S: 'static> CommandPalette<S> {
                 .role("none")
                 .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .fill(scrim.alpha(scrim.a * 0.6))
-                .on_press(move |s: &mut S| close(s).close())
                 .transition(Transition::opacity().springs(springs))
                 .a11y_hidden(),
         );
+        let mut modal_card = card.modal(true, move |s: &mut S| dismiss(s).close());
+        if let Some(ret) = focus_return {
+            modal_card = modal_card.focus_return(ret);
+        }
         layer.push(
             col()
                 .key("palette-layer")
@@ -436,14 +332,8 @@ impl<S: 'static> CommandPalette<S> {
                 .px(24.0)
                 .items_center()
                 .transition(Transition::scale(0.98).springs(springs))
-                .child(card.modal(true, move |s: &mut S| dismiss(s).close())),
+                .child(modal_card),
         );
-    }
-}
-
-impl PaletteState {
-    fn query_mut(&mut self) -> &mut TextEdit {
-        &mut self.query
     }
 }
 
@@ -464,7 +354,7 @@ fn rule(p: Paint, key: &str) -> El {
     el().key(key).w_full().h(p.hair.max(0.5)).fill(p.k.c.border_weak).a11y_hidden()
 }
 
-fn footer(p: Paint, count: usize) -> El {
+fn footer(p: Paint, count: usize, in_step: bool) -> El {
     let hint = |key: &str, keys: &[&str], label: &str| {
         row()
             .key(key)
@@ -482,6 +372,7 @@ fn footer(p: Paint, count: usize) -> El {
         .center_y()
         .child(hint("hint-move", &["↑", "↓"], "Navigate"))
         .child(hint("hint-run", &["↵"], "Run"))
+        .children(in_step.then(|| hint("hint-back", &["⌫"], "Back")))
         .child(el().key("space").grow(1.0))
         .child(
             text(if count == 1 { "1 command".to_owned() } else { format!("{count} commands") })
@@ -525,9 +416,17 @@ pub fn palette_trigger(p: Paint, key: &str, label: &str, keys: &[&str]) -> El {
         .fill(c.bg_base)
         .focusable(true)
         .focus_ring(2.0, 0.0, c.border_focus)
-        .child(icon(k.glyph.search, 14.0).key("icon").color(c.icon_muted))
-        .child(text(label.to_owned()).key("label").font(p.row_title()).color(p.muted()).grow(1.0).truncate().a11y_hidden())
-        .child(Keybind::new(keys).build(k).key("keys"));
+        .child(icon(k.glyph.search, 14.0).key("icon").color(c.icon_muted).a11y_hidden())
+        .child(
+            text(label.to_owned())
+                .key("label")
+                .font(p.row_title())
+                .color(p.muted())
+                .grow(1.0)
+                .truncate()
+                .a11y_hidden(),
+        )
+        .child(Keybind::new(keys).build(k).key("keys").a11y_hidden());
     for shadow in k.shadow_layers(&k.elevation.button_neutral) {
         pill = pill.box_shadow(shadow);
     }

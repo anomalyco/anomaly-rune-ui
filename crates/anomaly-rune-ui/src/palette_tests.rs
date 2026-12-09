@@ -14,14 +14,18 @@ fn items() -> Vec<PaletteItem> {
         PaletteItem::new("permissions", "Permissions", "Go to"),
         PaletteItem::new("dark", "Dark appearance", "Appearance"),
         PaletteItem::new("light", "Light appearance", "Appearance"),
-        PaletteItem::new("form", "Open form modal", "Modals"),
-        PaletteItem::new("confirm", "Open confirmation modal", "Modals"),
+        PaletteItem::new("form", "Open form modal", "Modals").subtitle("Medium · 560"),
+        PaletteItem::new("confirm", "Open confirmation modal", "Modals").subtitle("Narrow · 460"),
         PaletteItem::new("updates", "Check for updates", "About"),
     ]
 }
 
 fn key(key: Key) -> KeyEvent {
     KeyEvent { key, mods: Mods::default() }
+}
+
+fn ctrl(ch: &str) -> KeyEvent {
+    KeyEvent { key: Key::Text(ch.into()), mods: Mods { ctrl: true, ..Mods::default() } }
 }
 
 #[test]
@@ -39,12 +43,30 @@ fn prefix_beats_word_beats_substring_beats_letters() {
 }
 
 #[test]
+fn subsequence_prefers_word_boundaries_over_greedy_mid_word_letters() {
+    let none: [String; 0] = [];
+    let m = rank("md", "Open form modal", &none).unwrap();
+    // Picks 'm' (10) and 'd' (12) inside "modal", not 'm' (8) at the end of "form".
+    assert_eq!(m.indices, [10, 12]);
+}
+
+#[test]
+fn subtitle_matches_at_fallback_tier() {
+    let all = items();
+    let hits = search(&all, "460", &[]);
+    assert_eq!(titles(&all, &hits), ["Open confirmation modal"]);
+}
+
+#[test]
 fn case_space_and_word_order_do_not_matter_but_every_word_must_match() {
     let none: [String; 0] = [];
     assert!(rank("  OPEN   form ", "Open form modal", &none).is_some());
     let apart = rank("modal form", "Open form modal", &none).unwrap();
     assert_eq!(apart.indices, [5, 6, 7, 8, 10, 11, 12, 13, 14]);
-    assert!(rank("form open", "Open form modal", &none).unwrap().score < rank("open form", "Open form modal", &none).unwrap().score);
+    assert!(
+        rank("form open", "Open form modal", &none).unwrap().score
+            < rank("open form", "Open form modal", &none).unwrap().score
+    );
     assert_eq!(rank("form lock", "Open form modal", &none), None);
     assert_eq!(rank("", "Anything", &none).map(|m| m.score), Some(0));
 }
@@ -94,26 +116,66 @@ fn recents_are_newest_first_unique_and_bounded() {
 }
 
 #[test]
-fn keys_move_wrap_run_and_close() {
+fn keys_move_wrap_ctrl_nav_run_and_close() {
     let all = items();
     let mut state = PaletteState::default();
     state.open();
-    assert!(state.is_open() && state.query.focused);
-    assert_eq!(state.key(&key(Key::Down), &all), PaletteKey::Moved(1));
-    assert_eq!(state.key(&key(Key::Up), &all), PaletteKey::Moved(0));
-    assert_eq!(state.key(&key(Key::Up), &all), PaletteKey::Moved(all.len() - 1), "Up from the top wraps");
-    assert_eq!(state.key(&key(Key::Down), &all), PaletteKey::Moved(0));
+    assert!(state.is_open() && state.query().focused);
+    assert_eq!(state.key(&key(Key::Down), &all), PaletteKey::Moved { index: 1, id: "shortcuts".into() });
+    assert_eq!(state.key(&ctrl("p"), &all), PaletteKey::Moved { index: 0, id: "general".into() });
+    assert_eq!(
+        state.key(&key(Key::Up), &all),
+        PaletteKey::Moved { index: all.len() - 1, id: "updates".into() },
+        "Up from the top wraps"
+    );
+    assert_eq!(state.key(&ctrl("n"), &all), PaletteKey::Moved { index: 0, id: "general".into() });
+    assert_eq!(state.key(&key(Key::End), &all), PaletteKey::Moved { index: all.len() - 1, id: "updates".into() });
+    assert_eq!(state.key(&key(Key::Home), &all), PaletteKey::Moved { index: 0, id: "general".into() });
     assert_eq!(state.key(&key(Key::Text("x".into())), &all), PaletteKey::Pass);
 
-    state.query = rune::TextEdit::new("updates");
-    state.query_changed();
+    state.set_query("updates");
     assert_eq!(state.key(&key(Key::Enter), &all), PaletteKey::Run("updates".into()));
     assert!(!state.is_open());
     assert_eq!(state.recents(), ["updates"]);
 
     state.open();
-    assert_eq!(state.query.text, "", "reopening starts a fresh search");
+    assert_eq!(state.query().text, "", "reopening starts a fresh search");
     assert_eq!(state.key(&key(Key::Escape), &all), PaletteKey::Close);
+    assert!(!state.is_open());
+}
+
+#[test]
+fn drill_down_submenu_stays_open_and_pops_on_backspace_or_escape() {
+    let root = vec![
+        PaletteItem::new("menu-density", "Density…", "Appearance").submenu(),
+        PaletteItem::new("general", "General", "Go to"),
+    ];
+    let step = PaletteStep::new(
+        "density",
+        "Density",
+        vec![
+            PaletteItem::new("density-utility", "Utility", "Profile"),
+            PaletteItem::new("density-vault", "Vault", "Profile"),
+        ],
+    );
+    let mut state = PaletteState::default();
+    state.open();
+    assert_eq!(state.key(&key(Key::Enter), &root), PaletteKey::Run("menu-density".into()));
+    assert!(state.is_open(), "submenu activation keeps palette open");
+
+    state.push_step(step);
+    assert_eq!(state.breadcrumbs().len(), 1);
+    assert_eq!(state.active_items(&root).len(), 2);
+
+    // Backspace on empty query pops back to root.
+    assert_eq!(state.key(&key(Key::Backspace), &root), PaletteKey::PopStep);
+    assert!(state.breadcrumbs().is_empty() && state.is_open());
+
+    // Escape in a step pops the step; Escape at root closes.
+    state.push_step(PaletteStep::new("density", "Density", vec![]));
+    assert_eq!(state.key(&key(Key::Escape), &root), PaletteKey::PopStep);
+    assert!(state.is_open());
+    assert_eq!(state.key(&key(Key::Escape), &root), PaletteKey::Close);
     assert!(!state.is_open());
 }
 
@@ -122,7 +184,7 @@ fn enter_with_nothing_matching_does_nothing() {
     let all = items();
     let mut state = PaletteState::default();
     state.open();
-    state.query = rune::TextEdit::new("zzzz");
+    state.set_query("zzzz");
     assert_eq!(state.key(&key(Key::Enter), &all), PaletteKey::Pass);
     assert!(state.is_open());
     assert_eq!(state.step(1, 0), None);

@@ -1,13 +1,13 @@
 //! A shortcut recorder drawn with the 3D keycaps: press it (or focus it and press Enter or Space)
 //! to listen, hold modifiers to see them sink into the tray, press a key to propose the chord.
 //! Escape cancels and Backspace clears. Capture is `rune-headless`'s recorder machine
-//! ([`ShortcutRecorderState`]); this module adds the look, reserved-chord conflicts, and
-//! Clear and Reset.
+//! ([`ShortcutRecorderState`]); this module adds the look, reserved-chord conflicts, Reset/Clear
+//! validation, and assertive screen-reader announcements on refusal.
 
 use std::rc::Rc;
 
-use rune::{El, Shadow, Shortcut, ShortcutError, Tx, col, row, text};
-use rune_headless::shortcut::{ShortcutAccess, ShortcutChange};
+use rune::{El, LiveRegion, Shadow, Shortcut, ShortcutError, Tx, col, row, text};
+use rune_headless::shortcut::{ShortcutAccess, ShortcutChange, ShortcutValidate};
 pub use rune_headless::{ShortcutRecorderState, ShortcutRejection, shortcut_error_message, shortcut_rejection_message};
 use rune_kit::{Button, ButtonVariant, ControlSize, Keybind};
 
@@ -38,10 +38,7 @@ pub enum RecorderPhase {
 impl RecorderPhase {
     pub fn of(state: &ShortcutRecorderState) -> Self {
         if let Some(rejection) = state.rejection() {
-            let message = match rejection {
-                ShortcutRejection::Error(error) => shortcut_error_message(error, state.refused()),
-                ShortcutRejection::Message(_) => shortcut_rejection_message(rejection, state.refused()),
-            };
+            let message = format_rejection(rejection, state.refused());
             return Self::Refused { keys: state.keycaps(), message };
         }
         if state.is_recording() {
@@ -61,6 +58,13 @@ impl RecorderPhase {
             Self::Refused { message, .. } => Some(message),
             _ => None,
         }
+    }
+}
+
+fn format_rejection(rejection: &ShortcutRejection, refused: Option<&Shortcut>) -> String {
+    match rejection {
+        ShortcutRejection::Error(error) => shortcut_error_message(error, refused),
+        ShortcutRejection::Message(_) => shortcut_rejection_message(rejection, refused),
     }
 }
 
@@ -94,6 +98,14 @@ impl Reserved {
         }
     }
 
+    /// Reserves another recorder's currently committed chord, if it has one.
+    pub fn with_state(self, state: &ShortcutRecorderState, owner: impl Into<String>) -> Self {
+        match state.shortcut() {
+            Some(shortcut) => self.with(shortcut.clone(), owner),
+            None => self,
+        }
+    }
+
     pub fn owner(&self, shortcut: &Shortcut) -> Option<&str> {
         self.entries.iter().find(|(held, _)| held == shortcut).map(|(_, owner)| owner.as_str())
     }
@@ -118,8 +130,7 @@ impl Reserved {
 }
 
 /// The recorder: `ShortcutRecorder::new("dictation", &s.dictation, |s| &mut s.dictation)`, then
-/// a layout, reserved chords, `on_change` (which registers the chord, or refuses it) and an
-/// optional Reset target.
+/// a layout, reserved chords, optional `on_validate` / `on_change`, and optional Reset/Clear.
 pub struct ShortcutRecorder<S> {
     key: String,
     state: ShortcutRecorderState,
@@ -129,6 +140,7 @@ pub struct ShortcutRecorder<S> {
     label: Option<String>,
     width: f32,
     reserved: Reserved,
+    validate: Option<ShortcutValidate<S>>,
     change: Option<ShortcutChange<S>>,
     reset: Option<Option<Shortcut>>,
     clearable: bool,
@@ -150,6 +162,7 @@ impl<S: 'static> ShortcutRecorder<S> {
             label: None,
             width: 200.0,
             reserved: Reserved::new(),
+            validate: None,
             change: None,
             reset: None,
             clearable: false,
@@ -189,6 +202,15 @@ impl<S: 'static> ShortcutRecorder<S> {
         self
     }
 
+    /// Dynamic policy validation run after [`Self::reserved`] and before [`Self::on_change`].
+    pub fn on_validate(
+        mut self,
+        validate: impl Fn(&mut S, Option<&Shortcut>, &mut Tx) -> Result<(), ShortcutRejection> + 'static,
+    ) -> Self {
+        self.validate = Some(Rc::new(validate));
+        self
+    }
+
     /// Registers `next` (None clears), or refuses it with the error the recorder then shows.
     /// Register the new chord before letting go of the old one, so a failure keeps it working.
     pub fn on_change(
@@ -203,6 +225,11 @@ impl<S: 'static> ShortcutRecorder<S> {
     pub fn reset_to(mut self, default: Option<Shortcut>) -> Self {
         self.reset = Some(default);
         self
+    }
+
+    /// [`Self::reset_to`] parsed from a shortcut spec such as `"alt+space"`.
+    pub fn reset_to_spec(self, spec: &str) -> Self {
+        self.reset_to(spec.parse().ok())
     }
 
     /// Offers "Clear" while a chord is set.
@@ -223,6 +250,9 @@ impl<S: 'static> ShortcutRecorder<S> {
             RecorderLayout::Field => field_face(p, &phase, self.size, self.width),
         };
         let reserved = self.reserved.clone();
+        let custom_validate = self.validate.clone();
+        let change_for_capture = self.change.clone();
+
         let control = rune_headless::shortcut::ShortcutRecorder::from_rc(
             self.key.clone(),
             &self.state,
@@ -232,18 +262,47 @@ impl<S: 'static> ShortcutRecorder<S> {
         .label_opt(self.label.clone())
         .placeholders("Not set", "Type a shortcut")
         .disabled(self.disabled)
-        .on_validate(move |_: &mut S, next, _| reserved.check(next))
-        .on_change_rc(self.change.clone())
+        .on_validate(move |s: &mut S, next, tx| {
+            let mut result = reserved.check(next);
+            if result.is_ok()
+                && let Some(ref validate) = custom_validate
+            {
+                result = validate(s, next, tx);
+            }
+            if let Err(ref rejection) = result {
+                tx.announce(format_rejection(rejection, next), LiveRegion::Assertive);
+            }
+            result
+        })
+        .on_change_rc(change_for_capture.map(|change| -> ShortcutChange<S> {
+            Rc::new(move |s: &mut S, next, tx| {
+                let res = change(s, next, tx);
+                if let Err(ref err) = res {
+                    tx.announce(shortcut_error_message(err, next), LiveRegion::Assertive);
+                }
+                res
+            })
+        }))
         .build();
 
         let current = self.state.shortcut().cloned();
         let mut actions = Vec::new();
         if !phase.is_listening() && !self.disabled {
             if let Some(default) = self.reset.clone().filter(|default| *default != current) {
-                actions.push(quiet(p, "reset", "Reset", commit(&self.access, &self.change, default)));
+                actions.push(quiet(
+                    p,
+                    "reset",
+                    "Reset",
+                    commit(&self.access, &self.reserved, &self.validate, &self.change, default),
+                ));
             }
             if self.clearable && current.is_some() {
-                actions.push(quiet(p, "clear", "Clear", commit(&self.access, &self.change, None)));
+                actions.push(quiet(
+                    p,
+                    "clear",
+                    "Clear",
+                    commit(&self.access, &self.reserved, &self.validate, &self.change, None),
+                ));
             }
         }
         let line = row().key(format!("{}-line", self.key)).gap(6.0).center_y().children(actions).child(control);
@@ -266,22 +325,52 @@ impl<S: 'static> ShortcutRecorder<S> {
     }
 }
 
-/// A press that commits `next` through `change` and, if it was taken, into the state.
+/// Validates and commits a programmatic `Reset` or `Clear` through `reserved`, `validate`, and
+/// `change`. Any refusal surfaces on the recorder state and announces assertively instead of
+/// silently failing or creating a duplicate chord.
+fn apply_commit<S>(
+    s: &mut S,
+    tx: &mut Tx,
+    access: &ShortcutAccess<S>,
+    reserved: &Reserved,
+    validate: &Option<ShortcutValidate<S>>,
+    change: &Option<ShortcutChange<S>>,
+    next: Option<Shortcut>,
+) {
+    let mut result = reserved.check(next.as_ref());
+    if result.is_ok()
+        && let Some(validate) = validate
+    {
+        result = validate(s, next.as_ref(), tx);
+    }
+    if result.is_ok()
+        && let Some(change) = change
+    {
+        result = change(s, next.as_ref(), tx).map_err(ShortcutRejection::Error);
+    }
+    match result {
+        Ok(()) => {
+            *access(s) = ShortcutRecorderState::new(next);
+        }
+        Err(rejection) => {
+            tx.announce(format_rejection(&rejection, next.as_ref()), LiveRegion::Assertive);
+            let st = access(s);
+            st.begin();
+            st.finish_validation(next, Err(rejection));
+        }
+    }
+}
+
 fn commit<S: 'static>(
     access: &ShortcutAccess<S>,
+    reserved: &Reserved,
+    validate: &Option<ShortcutValidate<S>>,
     change: &Option<ShortcutChange<S>>,
     next: Option<Shortcut>,
 ) -> impl Fn(&mut S, &mut Tx) + 'static {
-    let (access, change) = (Rc::clone(access), change.clone());
-    move |s: &mut S, tx: &mut Tx| {
-        let taken = match &change {
-            Some(change) => change(s, next.as_ref(), tx).is_ok(),
-            None => true,
-        };
-        if taken {
-            *access(s) = ShortcutRecorderState::new(next.clone());
-        }
-    }
+    let (access, reserved, validate, change) =
+        (Rc::clone(access), reserved.clone(), validate.clone(), change.clone());
+    move |s: &mut S, tx: &mut Tx| apply_commit(s, tx, &access, &reserved, &validate, &change, next.clone())
 }
 
 fn quiet<S: 'static>(p: Paint, key: &str, label: &str, press: impl Fn(&mut S, &mut Tx) + 'static) -> El {
@@ -296,12 +385,21 @@ fn quiet<S: 'static>(p: Paint, key: &str, label: &str, press: impl Fn(&mut S, &m
 /// Keycap legends a platform draws for modifiers, which keep their place in the tray by name.
 const MODIFIERS: [&str; 10] = ["⌘", "⇧", "⌥", "⌃", "Ctrl", "Alt", "Shift", "Super", "Win", "Fn"];
 
-/// `keys` as tray keys: modifiers by their legend, the last key by its slot, so changing only
-/// the key rolls its legend over.
+/// `keys` as tray keys: modifiers by their legend, the final non-modifier key by `"key"` (so
+/// changing only the key rolls its legend over), and any earlier non-modifier keys uniquely
+/// indexed so keys never collide.
 pub fn held_keys(keys: &[String], down: bool) -> Vec<Held> {
+    let last_non_mod = keys.iter().rposition(|legend| !MODIFIERS.contains(&legend.as_str()));
     keys.iter()
-        .map(|legend| {
-            let id = if MODIFIERS.contains(&legend.as_str()) { legend.clone() } else { "key".to_owned() };
+        .enumerate()
+        .map(|(index, legend)| {
+            let id = if MODIFIERS.contains(&legend.as_str()) {
+                legend.clone()
+            } else if Some(index) == last_non_mod {
+                "key".to_owned()
+            } else {
+                format!("key-{index}")
+            };
             Held { id, legend: legend.clone(), down }
         })
         .collect()

@@ -16,7 +16,7 @@ pub fn body(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     match s.pane {
         Pane::General => general::render(s, p, layer),
         Pane::Shortcuts => shortcuts::render(s, p),
-        Pane::Appearance => appearance::render(p),
+        Pane::Appearance => appearance::render(s, p),
         Pane::Permissions => permissions::render(s, p),
         Pane::Modals => modals::render(s, p),
         Pane::About => about::render(s, p),

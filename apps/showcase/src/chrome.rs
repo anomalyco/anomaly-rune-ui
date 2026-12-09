@@ -1,35 +1,49 @@
-//! The window: the settings shell with Anomaly Studio's sidebar (identity, Quick Jump, grouped
-//! panes, appearance and density switches) around the current pane, its modal and ⌘K.
+//! The window: responsive SettingsShell (sidebar >= 800pt, compact top bar < 800pt) with one
+//! combined inline Settings search + ⌘K Quick Jump row, grouped nav, appearance/density switches,
+//! modals, ⌘K drill-down palette, and Sonner ToastOverlay.
 
-use anomaly_rune_ui::{CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, SettingsShell, app_mark, nav_group, palette_trigger};
-use rune::{Cx, El, Transition, Tx, col, row, text};
+use anomaly_rune_ui::{
+    CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, SettingsSearch, SettingsShell,
+    ToastOverlay, app_mark, nav_group,
+};
+use rune::{Cx, El, Tx, col, row, text};
 use rune_kit::{Badge, BadgeVariant, SegmentedControl};
 
-use crate::state::{PRIMARY, Pane, Studio};
+use crate::state::{PRIMARY, Pane, Studio, searchable_settings};
 use crate::{commands, panes};
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
-    let dark = s.dark.unwrap_or_else(|| cx.system_dark());
-    let p = Paint::new(dark, s.profile, cx.env().scale);
+    let p = Paint::from_cx(cx, s.dark, s.profile);
+    let dark = p.dark();
     let mut layer = Vec::new();
     let body = panes::body(s, p, &mut layer);
-    let mut shell = SettingsShell::new(s.pane.title(), body).head(identity(p)).head(quick_jump(p)).nav(nav(s, p)).foot(switches(s, p, dark));
-    if let Some((notice, _)) = &s.notice {
-        shell = shell.action(
-            Badge::new(notice.clone())
-                .variant(BadgeVariant::Success)
-                .build(p.k)
-                .key(format!("notice-{notice}"))
-                .transition(Transition::opacity()),
-        );
-    }
+    let search_bar = search_and_jump(s, p, &mut layer);
+
+    let shell = SettingsShell::new(s.pane.title(), body)
+        .head(identity(p))
+        .head(search_bar.clone().mb(6.0))
+        .compact_head(search_and_jump_compact(s, p, &mut layer))
+        .nav(nav(s, p))
+        .foot(switches(s, p, dark))
+        .compact_foot(compact_appearance(dark, p));
+
     let window = shell.build(p);
     panes::modals::mount(s, p, &mut layer);
     if s.palette.is_open() {
-        CommandPalette::new(&s.palette, commands::items(s, dark), |s: &mut Studio| &mut s.palette, commands::run)
-            .placeholder("Jump to a pane, switch the look, open a modal…")
-            .mount(p, &mut layer);
+        CommandPalette::new(
+            &s.palette,
+            commands::items(s, dark),
+            |s: &mut Studio| &mut s.palette,
+            commands::run,
+        )
+        .placeholder("Jump to a pane, drill into density, open a modal…")
+        .focus_return("quick-jump")
+        .mount(p, &mut layer);
     }
+    ToastOverlay::new(&s.toasts, |s: &mut Studio| &mut s.toasts)
+        .on_action(|s: &mut Studio, _id, action_id, tx: &mut Tx| s.handle_toast_action(action_id, tx))
+        .mount(p, cx, &mut layer);
+
     rune_kit::root(window, layer)
 }
 
@@ -49,20 +63,57 @@ fn identity(p: Paint) -> El {
         )
 }
 
-fn quick_jump(p: Paint) -> El {
-    palette_trigger(p, "quick-jump", "Quick Jump", &[PRIMARY, "K"])
-        .mb(6.0)
-        .on_press(|s: &mut Studio| s.palette.open())
+fn search_and_jump(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
+    if p.layout.compact_nav {
+        return rune::el().key("sidebar-search-unused");
+    }
+    SettingsSearch::new(
+        "settings-search",
+        &s.search,
+        searchable_settings(),
+        |s: &mut Studio| &mut s.search,
+        |s: &mut Studio, pane_key, _row_key, _tx| {
+            if let Some(pane) = Pane::from_key(pane_key) {
+                s.go(pane);
+            }
+        },
+    )
+    .placeholder("Filter…")
+    .quick_jump(&[PRIMARY, "K"], |s: &mut Studio, _tx| s.palette.open())
+    .build(p, layer)
+}
+
+fn search_and_jump_compact(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
+    if !p.layout.compact_nav {
+        return rune::el().key("compact-search-unused");
+    }
+    SettingsSearch::new(
+        "settings-search",
+        &s.search,
+        searchable_settings(),
+        |s: &mut Studio| &mut s.search,
+        |s: &mut Studio, pane_key, _row_key, _tx| {
+            if let Some(pane) = Pane::from_key(pane_key) {
+                s.go(pane);
+            }
+        },
+    )
+    .placeholder("Filter settings…")
+    .width(210.0)
+    .quick_jump(&[PRIMARY, "K"], |s: &mut Studio, _tx| s.palette.open())
+    .build(p, layer)
 }
 
 fn nav(s: &Studio, p: Paint) -> Vec<El> {
     let required = s.permissions.iter().filter(|status| **status != PermissionStatus::Granted).count();
     let item = |pane: Pane| {
-        let mut item = NavItem::new(format!("nav-{}", pane.key()), pane.icon(), pane.title()).selected(s.pane == pane);
+        let mut item = NavItem::new(format!("nav-{}", pane.key()), pane.icon(), pane.title())
+            .selected(s.pane == pane)
+            .on_press(move |s: &mut Studio| s.go(pane));
         if pane == Pane::Permissions && required > 0 {
             item = item.trailing(Badge::new(required.to_string()).variant(BadgeVariant::Warning).build(p.k).key("count"));
         }
-        item.build(p).on_press(move |s: &mut Studio| s.go(pane))
+        item.build(p)
     };
     vec![
         nav_group(p, "group-settings", "Settings"),
@@ -90,9 +141,20 @@ pub fn density_control(current: DensityProfile, width: f32) -> SegmentedControl 
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.profile = DensityProfile::from_index(index))
 }
 
+fn compact_appearance(dark: bool, p: Paint) -> El {
+    SegmentedControl::new(&["Light", "Dark"], Some(usize::from(dark)))
+        .label("Appearance")
+        .fit()
+        .on_pick(|s: &mut Studio, index, tx: &mut Tx| s.set_dark(index == 1, tx))
+        .build(p.k)
+        .key("compact-appearance")
+}
+
 fn switches(s: &Studio, p: Paint, dark: bool) -> El {
     let width = sidebar_room(p);
-    let label = |key: &str, copy: &str| text(copy.to_owned()).key(key.to_owned()).font(p.tag()).color(p.faint()).px(2.0);
+    let label = |key: &str, copy: &str| {
+        text(copy.to_owned()).key(key.to_owned()).font(p.tag()).color(p.faint()).px(2.0)
+    };
     let appearance = SegmentedControl::new(&["Light", "Dark"], Some(usize::from(dark)))
         .label("Appearance")
         .width(Some(width))

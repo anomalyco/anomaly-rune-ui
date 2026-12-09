@@ -56,13 +56,12 @@ wgpu-hal, naga and AccessKit patches have to match the Rune rev this crate pins.
 use anomaly_rune_ui::{DensityProfile, Paint, SettingsRow, SettingsSection, page};
 
 fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
-    let p = Paint::new(cx.system_dark(), DensityProfile::Utility, cx.env().scale);
+    let p = Paint::from_cx(cx, s.dark, DensityProfile::Utility);
     let startup = SettingsSection::new("startup", "Startup").row(
         SettingsRow::new("login", "Launch at login")
             .description("Start when you log in.")
-            .switch(p, s.launch_at_login)
-            .build(p)
-            .on_press(|s: &mut State| s.launch_at_login = !s.launch_at_login),
+            .switch(s.launch_at_login, |s: &mut State, on| s.launch_at_login = on)
+            .build(p),
     );
     page(p, "general", [startup.build(p)])
 }
@@ -72,13 +71,19 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 
 ```
 crates/anomaly-rune-ui/src/
-  theme.rs             Paint, Metrics, density profiles, the cached Kit, tones, dots, surfaces
-  settings.rs          SettingsRow / Card / Section / Shell, NavItem, select, page
+  theme.rs             Paint, ShellLayout, Metrics, density profiles, cached Kit, tones, surfaces
+  settings.rs          SettingsRow / Card / Section, page, caption
+  settings/shell.rs    Responsive SettingsShell (<800pt topbar), NavItem, nav_group, scroll_body
+  settings/controls.rs SettingsSelect (over rune_kit::Select), SettingsDisclosure (0.18s fold)
+  settings_search.rs   Inline Settings search with fuzzy highlights and 1.2s jump-to-row flash
+  toast.rs             Sonner-style ToastHost & ToastOverlay (hover-spread, pause, pulse, actions)
+  copy.rs              CopyButton with 1.2s spring checkmark morph over rune_kit::CopyButtonState
   keycaps.rs           3D keycaps, trays and chords
   shortcut_recorder.rs Inline and field recorders over rune-headless's capture state
-  modal.rs             ModalPanel at three widths, modal_sheet, ScrimBounds
-  palette.rs           ⌘K: PaletteState, CommandPalette, palette_trigger
-  palette/rank.rs      The tiered fuzzy ranker with match indices
+  modal.rs             ModalPanel (dialog/alertdialog + focus shield), ModalSheet, ScrimBounds
+  palette.rs           ⌘K CommandPalette (Combobox ARIA, drill-down breadcrumbs, palette_trigger)
+  palette/state.rs     PaletteState, PaletteItem, PaletteStep, PaletteKey
+  palette/rank.rs      Tiered fuzzy ranker with word-boundary DP subsequence alignment
   permissions.rs       PermissionStatus, PermissionRow, PermissionChecklist
   about.rs             AboutPane, UpdateStatus, Channel, app_mark
 apps/showcase/         Anomaly Studio (binary `anomaly-showcase`)

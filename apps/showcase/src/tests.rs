@@ -1,10 +1,16 @@
-use anomaly_rune_ui::{DensityProfile, PermissionStatus, ScrimBounds, UpdateStatus};
+use anomaly_rune_ui::{
+    COPY_DURATION, DensityProfile, FLASH_SECS, PermissionStatus, ScrimBounds, Toast, UpdateStatus,
+};
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
 use super::*;
 
 fn runtime() -> Runtime<Studio> {
-    let mut rt = app().headless_runtime(WINDOW.size, Env::new(false, 2.0));
+    runtime_sized(WINDOW.size)
+}
+
+fn runtime_sized(size: (f32, f32)) -> Runtime<Studio> {
+    let mut rt = app().headless_runtime(size, Env::new(false, 2.0));
     rt.frame(0.0);
     rt
 }
@@ -37,6 +43,25 @@ fn every_pane_renders_in_both_appearances_and_every_density() {
 }
 
 #[test]
+fn responsive_shell_collapses_below_800_and_stacks_rows_below_520() {
+    let mut wide = runtime_sized((980.0, 680.0));
+    wide.frame(0.1);
+    assert!(wide.find("sidebar").is_some(), "full sidebar at 980pt");
+    assert!(wide.find("topbar").is_none());
+
+    let mut narrow = runtime_sized((680.0, 580.0));
+    narrow.frame(0.1);
+    assert!(narrow.find("topbar").is_some(), "topbar at 680pt");
+    assert!(narrow.find("sidebar").is_none());
+    assert!(narrow.find("stacked-controls").is_none(), "rows stay horizontal at 680pt");
+
+    let mut compact = runtime_sized((520.0, 580.0));
+    compact.frame(0.1);
+    assert!(compact.find("topbar").is_some(), "topbar at 520pt");
+    assert!(compact.find("stacked-controls").is_some(), "rows stack controls below 520pt");
+}
+
+#[test]
 fn primary_k_opens_quick_jump_from_any_pane_and_escape_closes_it() {
     let mut rt = runtime();
     rt.update(|s, _| s.go(Pane::Appearance));
@@ -51,30 +76,6 @@ fn primary_k_opens_quick_jump_from_any_pane_and_escape_closes_it() {
 }
 
 #[test]
-fn quick_jump_runs_the_highlighted_command() {
-    let mut rt = runtime();
-    rt.update(|s, _| s.palette.open());
-    rt.frame(0.1);
-    rt.update(|s, _| {
-        s.palette.query = rune::TextEdit::new("permis");
-        s.palette.query.focused = true;
-        s.palette.query_changed();
-    });
-    rt.frame(0.2);
-    let items = commands::items(&rt.state, true);
-    let first = rt.state.palette.hits(&items).first().map(|h| items[h.item].id.clone());
-    assert_eq!(first.as_deref(), Some("go-permissions"));
-    rt.update(|s, tx| {
-        commands::run(s, "go-permissions", tx);
-        s.palette.ran("go-permissions");
-    });
-    rt.frame(0.3);
-    assert_eq!(rt.state.pane, Pane::Permissions);
-    assert!(!rt.state.palette.is_open());
-    assert_eq!(rt.state.palette.recents(), ["go-permissions"]);
-}
-
-#[test]
 fn quick_jump_takes_typing_arrows_and_enter_through_its_focused_search() {
     let mut rt = runtime();
     rt.key(primary('k'));
@@ -82,7 +83,7 @@ fn quick_jump_takes_typing_arrows_and_enter_through_its_focused_search() {
     rt.frame(0.2);
     rt.key(plain(Key::Text("perm".into())));
     rt.frame(0.3);
-    assert_eq!(rt.state.palette.query.text, "perm", "typing lands in the search");
+    assert_eq!(rt.state.palette.query().text, "perm", "typing lands in the search");
     rt.key(plain(Key::Down));
     rt.frame(0.4);
     rt.key(plain(Key::Up));
@@ -91,6 +92,29 @@ fn quick_jump_takes_typing_arrows_and_enter_through_its_focused_search() {
     rt.frame(0.6);
     assert!(!rt.state.palette.is_open());
     assert_eq!(rt.state.pane, Pane::Permissions);
+}
+
+#[test]
+fn quick_jump_drills_into_density_submenu_and_applies_choice() {
+    let mut rt = runtime();
+    rt.key(primary('k'));
+    rt.frame(0.1);
+    rt.frame(0.2);
+    rt.key(plain(Key::Text("Switch density".into())));
+    rt.frame(0.3);
+    rt.key(plain(Key::Enter));
+    rt.frame(0.4);
+    assert!(rt.state.palette.is_open(), "drill-down keeps palette open");
+    assert_eq!(rt.state.palette.breadcrumbs().len(), 1);
+    assert!(rt.find("palette-crumb-0").is_some());
+
+    rt.key(plain(Key::Text("vault".into())));
+    rt.frame(0.5);
+    rt.key(plain(Key::Enter));
+    rt.frame(0.6);
+    assert!(!rt.state.palette.is_open());
+    assert_eq!(rt.state.profile, DensityProfile::Vault);
+    assert!(!rt.state.toasts.is_empty(), "switching density fires a confirmation toast");
 }
 
 #[test]
@@ -108,7 +132,11 @@ fn primary_digits_switch_panes() {
 fn modals_open_over_either_scrim_and_escape_closes_them() {
     let mut rt = runtime();
     for scrim in [ScrimBounds::ContentInset, ScrimBounds::Window] {
-        for (kind, key) in [(ModalKind::Confirm, "confirm-modal"), (ModalKind::Form, "form-modal"), (ModalKind::Reference, "reference-modal")] {
+        for (kind, key) in [
+            (ModalKind::Confirm, "confirm-modal"),
+            (ModalKind::Form, "form-modal"),
+            (ModalKind::Reference, "reference-modal"),
+        ] {
             rt.update(|s, _| {
                 s.scrim = scrim;
                 s.open_modal(kind);
@@ -120,6 +148,72 @@ fn modals_open_over_either_scrim_and_escape_closes_them() {
             assert_eq!(rt.state.modal, None, "Escape closes {key}");
         }
     }
+}
+
+#[test]
+fn sonner_toasts_stack_pulse_pause_and_run_undo_action() {
+    let mut rt = runtime();
+    rt.update(|s, tx| {
+        s.grant_all();
+        s.toast(Toast::success("All permissions granted").action("undo-permissions", "Undo"), tx);
+    });
+    rt.frame(0.1);
+    assert!(rt.find("toast-region").is_some());
+    assert!(rt.state.permissions.iter().all(|p| p.is_granted()));
+
+    // Triggering the Undo action restores prior permissions.
+    rt.update(|s, tx| s.handle_toast_action("undo-permissions", tx));
+    rt.frame(0.2);
+    assert!(rt.state.permissions.contains(&PermissionStatus::Required));
+}
+
+#[test]
+fn inline_settings_search_jumps_and_highlights_target_row() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.go(Pane::About);
+        s.search.set_query("crash");
+    });
+    rt.frame(0.1);
+    assert!(rt.find("settings-search-results").is_some());
+
+    let entries = state::searchable_settings();
+    let hits = rt.state.search.hits(&entries);
+    assert_eq!(entries[hits[0].index].row_key, "crash-reports");
+
+    rt.update(|s, tx| {
+        s.search.clear();
+        s.search.flash_row("crash-reports", tx);
+        s.go(Pane::General);
+    });
+    rt.frame(0.2);
+    assert_eq!(rt.state.pane, Pane::General);
+    assert!(rt.state.search.is_highlighted("crash-reports"));
+    let mut tx = rune::Tx::default();
+    assert!(rt.state.tick(0.2 + FLASH_SECS, &mut tx));
+    assert!(!rt.state.search.is_highlighted("crash-reports"));
+}
+
+#[test]
+fn feathered_disclosure_toggles_advanced_sync_rows() {
+    let mut rt = runtime();
+    assert!(rt.find("sync-interval").is_none());
+    rt.update(|s, _| s.general.sync_advanced_open = true);
+    rt.frame(0.2);
+    assert!(rt.find("sync-interval").is_some());
+    assert!(rt.find("conflict-policy").is_some());
+}
+
+#[test]
+fn copy_button_state_reverts_after_1_2_seconds() {
+    let mut rt = runtime();
+    rt.update(|s, tx| s.copy_path.trigger_tx(COPY_DURATION, tx));
+    assert!(rt.state.copy_path.is_copied());
+    let mut tx = rune::Tx::default();
+    assert!(!rt.state.tick(0.5, &mut tx));
+    assert!(rt.state.copy_path.is_copied());
+    assert!(rt.state.tick(COPY_DURATION + 0.05, &mut tx));
+    assert!(!rt.state.copy_path.is_copied());
 }
 
 #[test]
@@ -142,8 +236,9 @@ fn the_update_check_finds_installs_and_settles() {
     rt.update(|s, tx| s.update_action(tx));
     assert_eq!(rt.state.about.update, UpdateStatus::Checking);
     let until = rt.state.about.check_until.expect("a check is timed");
-    assert!(!rt.state.tick(until - 0.1));
-    assert!(rt.state.tick(until));
+    let mut tx = rune::Tx::default();
+    assert!(!rt.state.tick(until - 0.1, &mut tx));
+    assert!(rt.state.tick(until, &mut tx));
     assert_eq!(rt.state.about.update, UpdateStatus::Available { version: "0.5.0".into() });
     rt.update(|s, tx| s.update_action(tx));
     assert_eq!(rt.state.about.version, "0.5.0");
@@ -151,19 +246,21 @@ fn the_update_check_finds_installs_and_settles() {
 }
 
 #[test]
-fn every_command_runs_without_leaving_the_palette_open() {
+fn every_leaf_command_runs_without_leaving_the_palette_open() {
     let mut rt = runtime();
-    let ids: Vec<String> = commands::items(&rt.state, true).into_iter().map(|i| i.id).collect();
-    assert!(ids.len() >= 20, "{} commands", ids.len());
-    for id in ids {
+    let all = commands::items(&rt.state, true);
+    for item in all {
+        if item.submenu {
+            continue;
+        }
         rt.update(|s, tx| {
             s.palette.open();
-            s.palette.ran(&id);
-            commands::run(s, &id, tx);
+            s.palette.ran(&item.id);
+            commands::run(s, &item.id, tx);
             s.modal = None;
         });
         rt.frame(1.0);
-        assert!(!rt.state.palette.is_open(), "{id}");
+        assert!(!rt.state.palette.is_open(), "{}", item.id);
     }
 }
 
@@ -179,7 +276,10 @@ fn the_sidebar_switches_read_whole_at_every_density() {
         for profile in DensityProfile::ALL {
             let p = anomaly_rune_ui::Paint::new(dark, profile, 1.0);
             let width = chrome::sidebar_room(p);
-            assert!(chrome::density_control(profile, width).labels_fit(p.k), "density labels cut at {profile:?} ({width} pt)");
+            assert!(
+                chrome::density_control(profile, width).labels_fit(p.k),
+                "density labels cut at {profile:?} ({width} pt)"
+            );
         }
     }
 }

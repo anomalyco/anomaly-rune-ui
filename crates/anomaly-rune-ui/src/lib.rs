@@ -1,8 +1,8 @@
 //! # anomaly-rune-ui (alpha)
 //!
 //! Anomaly's own shared UI layer on [Rune](https://github.com/anomalyco/rune): one theme and a
-//! handful of components lifted from the apps that proved them (Hex, Spaceman, Deadbolt) and
-//! unified so every Anomaly app draws borders, radii, spacing, keycaps, settings rows, modals and
+//! cohesive set of components lifted from Hex, Spaceman, Deadbolt, and OpenCode so every Anomaly
+//! app draws borders, radii, spacing, keycaps, settings rows, disclosures, toasts, modals and
 //! the ⌘K palette the same way.
 //!
 //! Plain Rust on `rune`, `rune-headless` and `rune-kit`: no token files, no exporters. Git-pinned
@@ -11,20 +11,26 @@
 //! Start from a [`Paint`] in the view, then build:
 //!
 //! ```ignore
-//! let p = Paint::new(dark, DensityProfile::Utility, cx.env().scale);
-//! let row = SettingsRow::new("login", "Launch at login").icon(&icons::POWER).switch(p, on).build(p);
+//! let p = Paint::from_cx(cx, s.dark, DensityProfile::Utility);
+//! let row = SettingsRow::new("login", "Launch at login")
+//!     .icon(&icons::POWER)
+//!     .switch(s.login, |s: &mut App, on| s.login = on)
+//!     .build(p);
 //! ```
 
 #![forbid(unsafe_code)]
 
 pub mod about;
+pub mod copy;
 pub mod keycaps;
 pub mod modal;
 pub mod palette;
 pub mod permissions;
 pub mod settings;
+pub mod settings_search;
 pub mod shortcut_recorder;
 pub mod theme;
+pub mod toast;
 
 pub use about::ANOMALY_MARK;
 pub use about::AboutLink;
@@ -32,6 +38,9 @@ pub use about::AboutPane;
 pub use about::Channel;
 pub use about::UpdateStatus;
 pub use about::app_mark;
+pub use copy::COPY_DURATION;
+pub use copy::CopyButton;
+pub use copy::CopyButtonState;
 pub use keycaps::Held;
 pub use keycaps::KeySize;
 pub use keycaps::Material;
@@ -41,31 +50,41 @@ pub use keycaps::keycaps;
 pub use keycaps::tray;
 pub use keycaps::tray_held;
 pub use modal::ModalPanel;
+pub use modal::ModalSheet;
 pub use modal::ScrimBounds;
-pub use modal::modal_sheet;
 pub use palette::CommandPalette;
 pub use palette::Hit;
 pub use palette::PaletteItem;
 pub use palette::PaletteKey;
 pub use palette::PaletteState;
+pub use palette::PaletteStep;
 pub use palette::palette_trigger;
 pub use permissions::PermissionChecklist;
 pub use permissions::PermissionRow;
 pub use permissions::PermissionStatus;
+pub use settings::DISCLOSURE_FEATHER;
+pub use settings::DISCLOSURE_SPRING;
 pub use settings::NavItem;
 pub use settings::SettingsCard;
+pub use settings::SettingsDisclosure;
 pub use settings::SettingsRow;
 pub use settings::SettingsSection;
+pub use settings::SettingsSelect;
 pub use settings::SettingsShell;
 pub use settings::caption;
 pub use settings::nav_group;
 pub use settings::page;
-pub use settings::select;
+pub use settings_search::FLASH_SECS;
+pub use settings_search::SettingEntry;
+pub use settings_search::SettingHit;
+pub use settings_search::SettingsSearch;
+pub use settings_search::SettingsSearchState;
 pub use shortcut_recorder::RecorderLayout;
 pub use shortcut_recorder::RecorderPhase;
 pub use shortcut_recorder::Reserved;
 pub use shortcut_recorder::ShortcutRecorder;
 pub use shortcut_recorder::ShortcutRecorderState;
+pub use shortcut_recorder::problem;
 pub use theme::DensityProfile;
 pub use theme::KEYS;
 pub use theme::MODAL;
@@ -73,6 +92,12 @@ pub use theme::Metrics;
 pub use theme::ModalWidth;
 pub use theme::Paint;
 pub use theme::Radii;
+pub use theme::ShellLayout;
 pub use theme::Tone;
 pub use theme::WINDOW;
 pub use theme::kit;
+pub use toast::DEFAULT_DURATION;
+pub use toast::Toast;
+pub use toast::ToastAction;
+pub use toast::ToastHost;
+pub use toast::ToastOverlay;

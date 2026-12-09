@@ -1,7 +1,10 @@
-//! Anomaly Studio's state: which pane is up, the appearance and density, and each pane's
-//! settings. Plain data; the panes read it and their handlers change it.
+//! Anomaly Studio's state: which pane is up, appearance and density, inline Settings search,
+//! Sonner toasts with real Undo snapshots, copy button states, and each pane's settings.
 
-use anomaly_rune_ui::{Channel, DensityProfile, PaletteState, PermissionStatus, ScrimBounds, ShortcutRecorderState, UpdateStatus};
+use anomaly_rune_ui::{
+    Channel, CopyButtonState, DensityProfile, PaletteState, PermissionStatus, ScrimBounds,
+    SettingEntry, SettingsSearchState, ShortcutRecorderState, Toast, ToastHost, UpdateStatus,
+};
 use rune::{Icon, Shortcut, TextEdit, Tx};
 use rune_theme_opencode::icons;
 
@@ -20,7 +23,8 @@ pub enum Pane {
 }
 
 impl Pane {
-    pub const ALL: [Pane; 6] = [Self::General, Self::Shortcuts, Self::Appearance, Self::Permissions, Self::Modals, Self::About];
+    pub const ALL: [Pane; 6] =
+        [Self::General, Self::Shortcuts, Self::Appearance, Self::Permissions, Self::Modals, Self::About];
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -55,6 +59,10 @@ impl Pane {
         }
     }
 
+    pub fn from_key(key: &str) -> Option<Pane> {
+        Self::ALL.into_iter().find(|pane| pane.key() == key)
+    }
+
     /// Its ⌘-digit, "1" to "6".
     pub fn digit(self) -> char {
         match self {
@@ -80,12 +88,25 @@ pub enum ModalKind {
     Reference,
 }
 
+impl ModalKind {
+    pub const fn trigger_key(self) -> &'static str {
+        match self {
+            Self::Confirm => "open-confirm",
+            Self::Form => "open-form",
+            Self::Reference => "open-reference",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct General {
     pub launch_at_login: bool,
     pub menu_bar: bool,
     pub open_at: usize,
     pub sync: bool,
+    pub sync_advanced_open: bool,
+    pub sync_interval: usize,
+    pub conflict_policy: usize,
     pub channel: Channel,
     pub language: usize,
     pub language_open: bool,
@@ -99,6 +120,9 @@ impl Default for General {
             menu_bar: true,
             open_at: 0,
             sync: true,
+            sync_advanced_open: false,
+            sync_interval: 1,
+            conflict_policy: 0,
             channel: Channel::Beta,
             language: 0,
             language_open: false,
@@ -108,6 +132,8 @@ impl Default for General {
 }
 
 pub const LANGUAGES: [&str; 5] = ["English", "Deutsch", "Español", "Français", "日本語"];
+pub const SYNC_INTERVALS: [&str; 3] = ["Realtime", "5 min", "Manual"];
+pub const CONFLICT_POLICIES: [&str; 2] = ["Keep newest", "Ask me"];
 
 /// One key on the Shortcuts pane's keyboard strip.
 pub struct StripKey {
@@ -128,6 +154,7 @@ pub const STRIP: [StripKey; 8] = [
     StripKey { id: "return", legend: "↩", modifier: false },
 ];
 
+#[derive(Clone)]
 pub struct Shortcuts {
     pub dictation: ShortcutRecorderState,
     pub capture: ShortcutRecorderState,
@@ -170,17 +197,22 @@ pub struct About {
     pub version: String,
     pub update: UpdateStatus,
     pub check_until: Option<f64>,
+    pub release_notes_open: bool,
 }
 
 impl Default for About {
     fn default() -> Self {
-        Self { version: "0.4.2".to_owned(), update: UpdateStatus::UpToDate, check_until: None }
+        Self {
+            version: "0.4.2".to_owned(),
+            update: UpdateStatus::UpToDate,
+            check_until: None,
+            release_notes_open: false,
+        }
     }
 }
 
-/// How long the fake update check takes, and how long a notice stays.
+/// How long the fake update check takes.
 pub const CHECK_SECS: f64 = 1.6;
-pub const NOTICE_SECS: f64 = 2.6;
 
 pub struct Permission {
     pub key: &'static str,
@@ -193,10 +225,74 @@ pub struct Permission {
 
 pub fn permissions() -> [Permission; 4] {
     [
-        Permission { key: "microphone", title: "Microphone", purpose: "Hear dictation and meeting audio.", icon: &icons::WAVEFORM, relaunches: false },
-        Permission { key: "accessibility", title: "Accessibility", purpose: "Type dictated text into the app you're in.", icon: &icons::WINDOW_CURSOR, relaunches: true },
-        Permission { key: "screen", title: "Screen Recording", purpose: "Capture windows for screenshots and context.", icon: &icons::MONITOR, relaunches: true },
-        Permission { key: "notifications", title: "Notifications", purpose: "Say when a long task finishes.", icon: &icons::NOTIFICATIONS, relaunches: false },
+        Permission {
+            key: "microphone",
+            title: "Microphone",
+            purpose: "Hear dictation and meeting audio.",
+            icon: &icons::WAVEFORM,
+            relaunches: false,
+        },
+        Permission {
+            key: "accessibility",
+            title: "Accessibility",
+            purpose: "Type dictated text into the app you're in.",
+            icon: &icons::WINDOW_CURSOR,
+            relaunches: true,
+        },
+        Permission {
+            key: "screen",
+            title: "Screen Recording",
+            purpose: "Capture windows for screenshots and context.",
+            icon: &icons::MONITOR,
+            relaunches: true,
+        },
+        Permission {
+            key: "notifications",
+            title: "Notifications",
+            purpose: "Say when a long task finishes.",
+            icon: &icons::NOTIFICATIONS,
+            relaunches: false,
+        },
+    ]
+}
+
+/// Searchable index of settings rows across Anomaly Studio for inline Settings search.
+pub fn searchable_settings() -> Vec<SettingEntry> {
+    vec![
+        SettingEntry::new("general", "General", "login", "Launch at login")
+            .description("Start Anomaly Studio when you log in.")
+            .keywords(&["startup", "boot"]),
+        SettingEntry::new("general", "General", "menu-bar", "Show in menu bar")
+            .keywords(&["tray", "status"]),
+        SettingEntry::new("general", "General", "open-at", "Open at launch")
+            .keywords(&["startup", "window"]),
+        SettingEntry::new("general", "General", "sync", "Workspace sync")
+            .keywords(&["cloud", "backup"]),
+        SettingEntry::new("general", "General", "folder", "Sync folder")
+            .description("~/Anomaly/Studio")
+            .keywords(&["path", "directory"]),
+        SettingEntry::new("general", "General", "channel", "Update channel")
+            .keywords(&["beta", "nightly", "stable"]),
+        SettingEntry::new("general", "General", "language", "Language")
+            .keywords(&["locale", "i18n"]),
+        SettingEntry::new("general", "General", "crash-reports", "Share crash reports")
+            .keywords(&["privacy", "diagnostics", "offline"]),
+        SettingEntry::new("shortcuts", "Shortcuts", "dictation", "Toggle dictation")
+            .keywords(&["hotkey", "keybind", "voice"]),
+        SettingEntry::new("shortcuts", "Shortcuts", "capture", "Capture screenshot")
+            .keywords(&["hotkey", "shots", "screen"]),
+        SettingEntry::new("shortcuts", "Shortcuts", "vault", "Open vault")
+            .keywords(&["hotkey", "lock", "deadbolt"]),
+        SettingEntry::new("permissions", "Permissions", "microphone", "Microphone")
+            .keywords(&["audio", "privacy", "access"]),
+        SettingEntry::new("permissions", "Permissions", "accessibility", "Accessibility")
+            .keywords(&["privacy", "relaunch"]),
+        SettingEntry::new("permissions", "Permissions", "screen", "Screen Recording")
+            .keywords(&["privacy", "capture"]),
+        SettingEntry::new("permissions", "Permissions", "notifications", "Notifications")
+            .keywords(&["alerts", "banners"]),
+        SettingEntry::new("about", "About", "update-status", "Software update")
+            .keywords(&["version", "upgrade"]),
     ]
 }
 
@@ -206,15 +302,20 @@ pub struct Studio {
     pub dark: Option<bool>,
     pub profile: DensityProfile,
     pub palette: PaletteState,
+    pub search: SettingsSearchState,
+    pub toasts: ToastHost,
     pub general: General,
     pub shortcuts: Shortcuts,
     pub permissions: [PermissionStatus; 4],
+    pub prev_permissions: Option<[PermissionStatus; 4]>,
+    pub prev_shortcuts: Option<Shortcuts>,
     pub modal: Option<ModalKind>,
     pub scrim: ScrimBounds,
     pub form: Form,
     pub about: About,
-    /// A short notice in the header after an action, and when it goes.
-    pub notice: Option<(String, f64)>,
+    pub copy_path: CopyButtonState,
+    pub copy_version: CopyButtonState,
+    pub copy_demo: CopyButtonState,
 }
 
 impl Default for Studio {
@@ -224,14 +325,29 @@ impl Default for Studio {
             dark: None,
             profile: DensityProfile::Utility,
             palette: PaletteState::default(),
+            search: SettingsSearchState::default(),
+            toasts: ToastHost::new(),
             general: General::default(),
             shortcuts: Shortcuts::default(),
-            permissions: [PermissionStatus::Granted, PermissionStatus::Required, PermissionStatus::NeedsRestart, PermissionStatus::Required],
+            permissions: [
+                PermissionStatus::Granted,
+                PermissionStatus::Required,
+                PermissionStatus::NeedsRestart,
+                PermissionStatus::Required,
+            ],
+            prev_permissions: None,
+            prev_shortcuts: None,
             modal: None,
             scrim: ScrimBounds::ContentInset,
-            form: Form { name: TextEdit::new("Atlas"), note: TextEdit::new("Research notes and drafts"), notify: true },
+            form: Form {
+                name: TextEdit::new("Atlas"),
+                note: TextEdit::new("Research notes and drafts"),
+                notify: true,
+            },
             about: About::default(),
-            notice: None,
+            copy_path: CopyButtonState::new(),
+            copy_version: CopyButtonState::new(),
+            copy_demo: CopyButtonState::new(),
         }
     }
 }
@@ -247,10 +363,50 @@ impl Studio {
         tx.color_motion(rune::Spring::new(0.35, 0.0));
     }
 
-    pub fn notify(&mut self, copy: impl Into<String>, tx: &mut Tx) {
-        let until = tx.clock() + NOTICE_SECS;
-        self.notice = Some((copy.into(), until));
-        tx.wake_at(until);
+    pub fn toast(&mut self, toast: Toast, tx: &mut Tx) {
+        self.toasts.push(toast, tx);
+    }
+
+    pub fn handle_toast_action(&mut self, action_id: &str, tx: &mut Tx) {
+        match action_id {
+            "undo-permissions" => {
+                if let Some(prev) = self.prev_permissions.take() {
+                    self.permissions = prev;
+                    self.toast(Toast::new("Restored previous permissions"), tx);
+                }
+            }
+            "undo-shortcuts" => {
+                if let Some(prev) = self.prev_shortcuts.take() {
+                    self.shortcuts = prev;
+                    self.toast(Toast::new("Restored previous shortcuts"), tx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Seeds a 3-card Sonner stack for the `"toasts"` headless scene.
+    pub fn seed_sample_toasts(&mut self) {
+        let mut tx = Tx::default();
+        self.toasts.push(
+            Toast::new("Workspace synced")
+                .description("12 files verified across devices.")
+                .persistent(),
+            &mut tx,
+        );
+        self.toasts.push(
+            Toast::warning("Beta channel active")
+                .description("Builds arrive a week early.")
+                .persistent(),
+            &mut tx,
+        );
+        self.toasts.push(
+            Toast::success("All permissions granted")
+                .description("Dictation, capture and alerts ready.")
+                .action("undo-permissions", "Undo")
+                .persistent(),
+            &mut tx,
+        );
     }
 
     pub fn open_modal(&mut self, kind: ModalKind) {
@@ -271,14 +427,17 @@ impl Studio {
     }
 
     pub fn grant_all(&mut self) {
+        self.prev_permissions = Some(self.permissions);
         self.permissions = [PermissionStatus::Granted; 4];
     }
 
     pub fn reset_permissions(&mut self) {
+        self.prev_permissions = Some(self.permissions);
         self.permissions = [PermissionStatus::Required; 4];
     }
 
     pub fn reset_shortcuts(&mut self) {
+        self.prev_shortcuts = Some(self.shortcuts.clone());
         self.shortcuts = Shortcuts::default();
     }
 
@@ -289,7 +448,7 @@ impl Studio {
                 self.about.version = version.clone();
                 self.about.update = UpdateStatus::UpToDate;
                 let copy = format!("Installed {}", self.about.version);
-                self.notify(copy, tx);
+                self.toast(Toast::success(copy).description("You're up to date."), tx);
             }
             UpdateStatus::Checking => {}
             UpdateStatus::UpToDate | UpdateStatus::Failed { .. } => {
@@ -301,8 +460,8 @@ impl Studio {
         }
     }
 
-    /// Timers: the update check finishing and the notice leaving. True when something changed.
-    pub fn tick(&mut self, now: f64) -> bool {
+    /// Timers: update check, toast auto-dismiss/pulse, search flash, and copy-button morphs.
+    pub fn tick(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         if let Some(until) = self.about.check_until
             && now >= until
@@ -311,12 +470,11 @@ impl Studio {
             self.about.update = UpdateStatus::Available { version: next_version(&self.about.version) };
             changed = true;
         }
-        if let Some((_, until)) = &self.notice
-            && now >= *until
-        {
-            self.notice = None;
-            changed = true;
-        }
+        changed |= self.toasts.tick(now, tx);
+        changed |= self.search.tick(now);
+        changed |= self.copy_path.poll(now);
+        changed |= self.copy_version.poll(now);
+        changed |= self.copy_demo.poll(now);
         changed
     }
 }

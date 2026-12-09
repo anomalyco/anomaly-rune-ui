@@ -1,74 +1,107 @@
-//! Shortcuts: a keyboard strip of 3D keys that sink under the pointer (modifiers latch), and
-//! working recorders in both layouts with reserved-chord conflicts.
+//! Shortcuts: a keyboard-accessible strip of 3D keys that sink under pointer or keyboard
+//! activation (modifiers latch), and working recorders in both layouts with cached reserved chords.
 
-use anomaly_rune_ui::shortcut_recorder::problem;
-use anomaly_rune_ui::{Held, KeySize, Paint, Reserved, SettingsRow, SettingsSection, ShortcutRecorder, ShortcutRecorderState, keycap, page, tray, tray_held};
+use std::sync::OnceLock;
+
+use anomaly_rune_ui::{
+    Held, KeySize, Paint, Reserved, SettingsRow, SettingsSection, ShortcutRecorder, keycap, page,
+    tray, tray_held,
+};
 use rune::{Drag, El, Phase, Tx, row, text};
 
-use crate::state::{CAPTURE, DICTATION, STRIP, Studio, VAULT, chord};
+use crate::state::{CAPTURE, DICTATION, STRIP, Studio, VAULT};
 
 pub fn render(s: &Studio, p: Paint) -> El {
+    let hi = |key: &str| s.search.is_highlighted(key);
     let keyboard = SettingsSection::new("keyboard", "Keyboard")
-        .caption(p, "Press and hold a key")
+        .caption("Press, hold, or Tab + Space")
         .row(strip(s, p))
-        .row(SettingsRow::new("latched", "Latched chord").description("Modifiers stay down until you click them again.").control(latched(s, p)).build(p));
+        .row(
+            SettingsRow::new("latched", "Latched chord")
+                .description("Modifiers stay down until you press them again.")
+                .control(latched(s, p))
+                .build(p),
+        );
 
     let k = &s.shortcuts;
     let dictation = ShortcutRecorder::new("dictation-recorder", &k.dictation, |s: &mut Studio| &mut s.shortcuts.dictation)
         .label("Toggle dictation")
         .reserved(reserved(s, 0))
-        .reset_to(chord(DICTATION))
+        .reset_to_spec(DICTATION)
         .on_change(|_, _, _| Ok(()))
         .build(p);
     let capture = ShortcutRecorder::new("capture-recorder", &k.capture, |s: &mut Studio| &mut s.shortcuts.capture)
         .label("Capture screenshot")
         .reserved(reserved(s, 1))
-        .reset_to(chord(CAPTURE))
+        .reset_to_spec(CAPTURE)
         .clearable(true)
         .on_change(|_, _, _| Ok(()))
         .build(p);
     let global = SettingsSection::new("global", "Global shortcuts")
-        .caption(p, if cfg!(target_os = "macos") { "Try ⌘K or ⇧⌘4 for a conflict" } else { "Try Ctrl+K or Ctrl+Shift+4 for a conflict" })
-        .row(described(SettingsRow::new("dictation", "Toggle dictation").icon(&rune_theme_opencode::icons::WAVEFORM), &k.dictation, "Works in every app.").control(dictation).build(p))
-        .row(described(SettingsRow::new("capture", "Capture screenshot").icon(&rune_theme_opencode::icons::PHOTO), &k.capture, "Saves to ~/Anomaly/Shots.").control(capture).build(p));
+        .caption(if cfg!(target_os = "macos") {
+            "Try ⌘K or ⇧⌘4 for a conflict"
+        } else {
+            "Try Ctrl+K or Ctrl+Shift+4 for a conflict"
+        })
+        .row(
+            SettingsRow::new("dictation", "Toggle dictation")
+                .icon(&rune_theme_opencode::icons::WAVEFORM)
+                .highlighted(hi("dictation"))
+                .description_or_problem(&k.dictation, "Works in every app.")
+                .control(dictation)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("capture", "Capture screenshot")
+                .icon(&rune_theme_opencode::icons::PHOTO)
+                .highlighted(hi("capture"))
+                .description_or_problem(&k.capture, "Saves to ~/Anomaly/Shots.")
+                .control(capture)
+                .build(p),
+        );
 
     let vault = ShortcutRecorder::new("vault-recorder", &k.vault, |s: &mut Studio| &mut s.shortcuts.vault)
         .field(220.0)
         .label("Open vault")
         .reserved(reserved(s, 2))
-        .reset_to(chord(VAULT))
+        .reset_to_spec(VAULT)
         .on_change(|_, _, _| Ok(()))
         .build(p);
     let field = SettingsSection::new("field", "Field layout")
-        .caption(p, "Problems show under the field")
-        .row(SettingsRow::new("vault", "Open vault").icon(&rune_theme_opencode::icons::LOCK).description("From anywhere, with the vault locked or not.").control(vault).build(p));
+        .caption("Problems show under the field")
+        .row(
+            SettingsRow::new("vault", "Open vault")
+                .icon(&rune_theme_opencode::icons::LOCK)
+                .highlighted(hi("vault"))
+                .description("From anywhere, with the vault locked or not.")
+                .control(vault)
+                .build(p),
+        );
 
     page(p, "shortcuts", [keyboard.build(p), global.build(p), field.build(p)])
 }
 
-/// The row's line: the recorder's problem while it shows one, else `copy`.
-fn described(row: SettingsRow, state: &ShortcutRecorderState, copy: &str) -> SettingsRow {
-    match problem(state) {
-        Some(problem) => row.problem(problem),
-        None => row.description(copy),
-    }
+/// System/app reserved chords parsed once and cloned cheaply per recorder.
+fn static_reserved() -> &'static Reserved {
+    static BASE: OnceLock<Reserved> = OnceLock::new();
+    BASE.get_or_init(|| {
+        Reserved::new()
+            .with_spec("mod+k", "Quick Jump")
+            .with_spec("mod+shift+4", "macOS screenshots")
+            .with_spec("mod+shift+3", "macOS screenshots")
+            .with_spec("mod+space", "Spotlight")
+            .with_spec("mod+comma", "Settings")
+    })
 }
 
-/// Chords the app or the system already uses, plus the other recorders' own.
+/// System/app chords plus the other recorders' live shortcuts.
 fn reserved(s: &Studio, except: usize) -> Reserved {
-    let mut reserved = Reserved::new()
-        .with_spec("mod+k", "Quick Jump")
-        .with_spec("mod+shift+4", "macOS screenshots")
-        .with_spec("mod+shift+3", "macOS screenshots")
-        .with_spec("mod+space", "Spotlight")
-        .with_spec("mod+comma", "Settings");
+    let mut reserved = static_reserved().clone();
     let k = &s.shortcuts;
     let owners = [(&k.dictation, "Toggle dictation"), (&k.capture, "Capture screenshot"), (&k.vault, "Open vault")];
     for (index, (state, owner)) in owners.into_iter().enumerate() {
-        if index != except
-            && let Some(shortcut) = state.shortcut()
-        {
-            reserved = reserved.with(shortcut.clone(), owner);
+        if index != except {
+            reserved = reserved.with_state(state, owner);
         }
     }
     reserved
@@ -83,6 +116,9 @@ fn strip(s: &Studio, p: Paint) -> El {
     let keys = STRIP.iter().enumerate().map(|(index, key)| {
         keycap(p, format!("strip-{}", key.id), key.legend, KeySize::Large, down(s, index))
             .role("button")
+            .focusable(true)
+            .focus_ring(2.0, 1.0, p.k.c.border_focus)
+            .on_press(move |s: &mut Studio| toggle_strip(s, index))
             .on_drag(move |s: &mut Studio, d: &mut Drag, _: &mut Tx| press(s, index, d.phase))
     });
     row()
@@ -94,6 +130,15 @@ fn strip(s: &Studio, p: Paint) -> El {
         .child(tray(p, "strip", KeySize::Large, keys))
 }
 
+fn toggle_strip(s: &mut Studio, index: usize) {
+    let k = &mut s.shortcuts;
+    let modifier = STRIP.get(index).is_some_and(|key| key.modifier);
+    match k.latched.get_mut(index).filter(|_| modifier) {
+        Some(latched) => *latched = !*latched,
+        None => k.last_key = Some(index),
+    }
+}
+
 fn press(s: &mut Studio, index: usize, phase: Phase) {
     let k = &mut s.shortcuts;
     match phase {
@@ -101,11 +146,7 @@ fn press(s: &mut Studio, index: usize, phase: Phase) {
         Phase::Move => {}
         Phase::Up => {
             k.held = None;
-            let modifier = STRIP.get(index).is_some_and(|key| key.modifier);
-            match k.latched.get_mut(index).filter(|_| modifier) {
-                Some(latched) => *latched = !*latched,
-                None => k.last_key = Some(index),
-            }
+            toggle_strip(s, index);
         }
     }
 }

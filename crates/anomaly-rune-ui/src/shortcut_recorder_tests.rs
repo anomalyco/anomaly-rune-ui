@@ -94,9 +94,14 @@ fn a_chord_without_a_modifier_is_refused_before_anyone_is_asked() {
 
 #[test]
 fn reserved_chords_name_their_owner_and_never_block_a_clear() {
-    let reserved = Reserved::new().with_spec("mod+k", "Quick Jump").with_spec("not a chord", "Nobody");
-    assert_eq!(reserved.len(), 1);
+    let other = ShortcutRecorderState::new(Some(chord("alt+space")));
+    let reserved = Reserved::new()
+        .with_spec("mod+k", "Quick Jump")
+        .with_spec("not a chord", "Nobody")
+        .with_state(&other, "Toggle dictation");
+    assert_eq!(reserved.len(), 2);
     assert_eq!(reserved.owner(&chord("mod+k")), Some("Quick Jump"));
+    assert_eq!(reserved.owner(&chord("alt+space")), Some("Toggle dictation"));
     assert!(reserved.check(None).is_ok());
     assert!(reserved.check(Some(&chord("mod+j"))).is_ok());
     match reserved.check(Some(&chord("mod+k"))) {
@@ -106,11 +111,27 @@ fn reserved_chords_name_their_owner_and_never_block_a_clear() {
 }
 
 #[test]
-fn held_keys_keep_modifiers_in_place_and_roll_the_key() {
+fn reset_commit_refuses_conflicts_and_surfaces_the_problem() {
+    let mut state = ShortcutRecorderState::new(Some(chord("mod+shift+j")));
+    let reserved = Reserved::new().with(chord("alt+space"), "Capture screenshot");
+    let access: ShortcutAccess<ShortcutRecorderState> = Rc::new(|s| s);
+    let mut tx = Tx::default();
+    apply_commit(&mut state, &mut tx, &access, &reserved, &None, &None, Some(chord("alt+space")));
+    assert_eq!(state.shortcut(), Some(&chord("mod+shift+j")), "conflicting reset keeps current chord");
+    let msg = problem(&state).expect("conflict surfaces on state");
+    assert!(msg.contains("Capture screenshot"), "{msg}");
+}
+
+#[test]
+fn held_keys_keep_modifiers_in_place_and_never_collide() {
     let keys: Vec<String> = ["⌘", "⇧", "K"].map(str::to_owned).to_vec();
     let held = held_keys(&keys, true);
     let ids: Vec<&str> = held.iter().map(|h| h.id.as_str()).collect();
     assert_eq!(ids, ["⌘", "⇧", "key"]);
     assert!(held.iter().all(|h| h.down));
     assert!(held_keys(&keys, false).iter().all(|h| !h.down));
+
+    let multi: Vec<String> = ["A", "B"].map(str::to_owned).to_vec();
+    let ids: Vec<String> = held_keys(&multi, false).into_iter().map(|h| h.id).collect();
+    assert_eq!(ids, ["key-0", "key"]);
 }

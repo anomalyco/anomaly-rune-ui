@@ -1,6 +1,6 @@
 //! Anomaly Studio: a fake Anomaly desktop utility that puts every `anomaly-rune-ui` component
 //! where a real app would. ⌘K (Ctrl+K off macOS) opens Quick Jump from anywhere; ⌘1–⌘6 switch
-//! panes; the sidebar's foot switches appearance and density live.
+//! panes; the sidebar's head filters settings inline; the foot switches appearance and density.
 
 #![forbid(unsafe_code)]
 
@@ -14,23 +14,14 @@ use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
 
 use state::{ModalKind, Pane, Studio};
 
-/// Keys nothing focused took: ⌘K toggles Quick Jump, ⌘1–⌘6 switch panes, Escape closes the
-/// palette or a modal.
+/// Keys nothing focused took: ⌘K toggles Quick Jump and ⌘1–⌘6 switch panes.
+/// Escape dismissal for modals and the palette is handled natively by Rune's `.modal(...)`.
 fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if ev.is_command('k') && !ev.mods.shift && !ev.mods.alt {
         if s.modal.is_none() {
             s.palette.toggle();
         }
         return true;
-    }
-    if ev.key == Key::Escape {
-        if s.palette.is_open() {
-            s.palette.close();
-            return true;
-        }
-        if s.modal.take().is_some() {
-            return true;
-        }
     }
     if s.modal.is_none()
         && !s.palette.is_open()
@@ -45,8 +36,8 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     false
 }
 
-fn poll(s: &mut Studio, now: f64, _tx: &mut Tx) -> bool {
-    s.tick(now)
+fn poll(s: &mut Studio, now: f64, tx: &mut Tx) -> bool {
+    s.tick(now, tx)
 }
 
 fn spec() -> AppSpec<Studio> {
@@ -64,9 +55,20 @@ fn spec() -> AppSpec<Studio> {
             ("modals", |s| s.go(Pane::Modals)),
             ("about", |s| s.go(Pane::About)),
             ("palette", |s| s.palette.open()),
+            ("palette-drilldown", |s| {
+                s.palette.open();
+                s.palette.push_step(commands::density_step(s.profile));
+            }),
             ("confirm", |s| s.open_modal(ModalKind::Confirm)),
             ("form", |s| s.open_modal(ModalKind::Form)),
             ("reference", |s| s.open_modal(ModalKind::Reference)),
+            ("toasts", |s| s.seed_sample_toasts()),
+            ("disclosure-open", |s| {
+                s.go(Pane::General);
+                s.general.sync_advanced_open = true;
+            }),
+            ("narrow", |s| s.go(Pane::General)),
+            ("compact", |s| s.go(Pane::General)),
         ],
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,

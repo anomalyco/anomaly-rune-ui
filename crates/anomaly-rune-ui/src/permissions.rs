@@ -1,7 +1,7 @@
 //! The OS permissions an app needs, as a checklist of rows: what each is for, where it stands,
 //! and the one thing to do about it.
 
-use rune::{El, Icon, Tx, row, text};
+use rune::{El, Icon, Tx, TxHandler, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize};
 
 use crate::settings::{SettingsRow, SettingsSection};
@@ -36,7 +36,7 @@ impl PermissionStatus {
         }
     }
 
-    /// The row's button, when there's something to do.
+    /// The row's default button label, when there's something to do.
     pub const fn action(self) -> Option<&'static str> {
         match self {
             Self::Required => Some("Allow…"),
@@ -58,6 +58,9 @@ pub struct PermissionRow {
     title: String,
     purpose: String,
     status: PermissionStatus,
+    action_label: Option<String>,
+    action: Option<TxHandler>,
+    highlighted: bool,
 }
 
 impl PermissionRow {
@@ -68,11 +71,41 @@ impl PermissionRow {
         purpose: impl Into<String>,
         status: PermissionStatus,
     ) -> Self {
-        Self { key: key.into(), icon, title: title.into(), purpose: purpose.into(), status }
+        Self {
+            key: key.into(),
+            icon,
+            title: title.into(),
+            purpose: purpose.into(),
+            status,
+            action_label: None,
+            action: None,
+            highlighted: false,
+        }
     }
 
-    /// The row, with `act` on its button ("Allow…" or "Relaunch").
-    pub fn build<S: 'static>(self, p: Paint, act: impl Fn(&mut S, &mut Tx) + 'static) -> El {
+    pub fn status(&self) -> PermissionStatus {
+        self.status
+    }
+
+    /// Overrides the default action button label (`"Allow…"` or `"Relaunch"`).
+    pub fn action_label(mut self, label: impl Into<String>) -> Self {
+        self.action_label = Some(label.into());
+        self
+    }
+
+    /// Briefly washes the row in a subtle accent tint (for inline Settings search jump-to-row).
+    pub fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
+        self
+    }
+
+    /// Attaches the action button handler (`"Allow…"` or `"Relaunch"`).
+    pub fn on_action<S: 'static>(mut self, act: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.action = Some(TxHandler::new(act));
+        self
+    }
+
+    pub fn build(self, p: Paint) -> El {
         let status = self.status;
         let line = match status {
             PermissionStatus::NeedsRestart => ("Relaunch to finish turning this on.".to_owned(), Tone::Accent),
@@ -81,56 +114,60 @@ impl PermissionRow {
         let mut built = SettingsRow::new(self.key, self.title.clone())
             .icon(self.icon)
             .status(line.0, line.1)
+            .highlighted(self.highlighted)
             .control(status_chip(p, status));
-        if let Some(label) = status.action() {
-            let variant = if status == PermissionStatus::Required { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
-            built = built.control(
-                Button::new(label)
-                    .variant(variant)
-                    .control_size(ControlSize::Large)
-                    .on_press_tx(act)
-                    .build(p.k)
-                    .px(12.0)
-                    .radius(p.m.radii.md)
-                    .key("action")
-                    .label(format!("{label} {}", self.title)),
-            );
+        let button_label = self.action_label.or_else(|| status.action().map(str::to_owned));
+        if let Some(label) = button_label {
+            let variant =
+                if status == PermissionStatus::Required { ButtonVariant::Contrast } else { ButtonVariant::Neutral };
+            let mut button = Button::new(label.clone())
+                .variant(variant)
+                .control_size(ControlSize::Large)
+                .build(p.k)
+                .key("action")
+                .label(format!("{label} {}", self.title));
+            if let Some(act) = self.action {
+                button = button.on_press_handler(act);
+            }
+            built = built.control(button);
         }
         built.build(p).a11y_value(status.label())
     }
 }
 
-/// A status dot and its word. Decoration beside the row's own value.
+/// A static status dot and its word (idle statuses never run infinite pulse loops).
 pub fn status_chip(p: Paint, status: PermissionStatus) -> El {
     let tone = status.tone();
-    let dot = if status == PermissionStatus::Required { p.pulsing_dot(tone) } else { p.dot(tone) };
     row()
         .key("status")
         .gap(6.0)
         .center_y()
-        .child(dot)
+        .child(p.dot(tone))
         .child(text(status.label()).key("status-label").font(p.tag()).color(p.tone(tone)))
         .a11y_hidden()
 }
 
-/// A section of permission rows, with how many are granted on its label's line.
+/// A section of [`PermissionRow`]s whose header count is derived directly from its rows so the
+/// count can never drift out of sync with the rows' statuses.
 pub struct PermissionChecklist {
     key: String,
     title: String,
-    rows: Vec<El>,
-    granted: usize,
+    rows: Vec<PermissionRow>,
     accessory: Option<El>,
 }
 
 impl PermissionChecklist {
     pub fn new(key: impl Into<String>, title: impl Into<String>) -> Self {
-        Self { key: key.into(), title: title.into(), rows: Vec::new(), granted: 0, accessory: None }
+        Self { key: key.into(), title: title.into(), rows: Vec::new(), accessory: None }
     }
 
-    /// A row built with [`PermissionRow::build`], and its status for the count.
-    pub fn row(mut self, status: PermissionStatus, row: El) -> Self {
-        self.granted += usize::from(status.is_granted());
+    pub fn row(mut self, row: PermissionRow) -> Self {
         self.rows.push(row);
+        self
+    }
+
+    pub fn rows(mut self, rows: impl IntoIterator<Item = PermissionRow>) -> Self {
+        self.rows.extend(rows);
         self
     }
 
@@ -142,12 +179,14 @@ impl PermissionChecklist {
 
     pub fn build(self, p: Paint) -> El {
         let total = self.rows.len();
-        let done = self.granted == total && total > 0;
-        let count = text(if done { "All granted".to_owned() } else { format!("{} of {total} granted", self.granted) })
+        let granted = self.rows.iter().filter(|row| row.status.is_granted()).count();
+        let done = granted == total && total > 0;
+        let count = text(if done { "All granted".to_owned() } else { format!("{granted} of {total} granted") })
             .key("count")
             .font(p.tabular(p.meta()))
             .color(if done { p.success() } else { p.muted() });
         let accessory = row().key("accessory").gap(10.0).center_y().child(count).children(self.accessory);
-        SettingsSection::new(self.key, self.title).accessory(accessory).rows(self.rows).build(p)
+        let built_rows = self.rows.into_iter().map(|row| row.build(p));
+        SettingsSection::new(self.key, self.title).accessory(accessory).rows(built_rows).build(p)
     }
 }

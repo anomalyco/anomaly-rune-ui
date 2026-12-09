@@ -1,13 +1,14 @@
-//! Appearance: surfaces and their elevation, borders and radii, the type ramp, status colours,
-//! buttons and callouts, side by side so contrast and border crispness can be judged in light
-//! and dark at every density.
+//! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours,
+//! buttons, callouts, and interactive Sonner toast + copy micro-interaction triggers.
 
-use anomaly_rune_ui::{Paint, SettingsRow, SettingsSection, Tone, page};
-use rune::{Color, El, Shadow, TextStyle, col, el, row, text};
+use anomaly_rune_ui::{CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
+use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Callout, ControlSize};
 
-pub fn render(p: Paint) -> El {
-    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), actions(p)])
+use crate::state::Studio;
+
+pub fn render(s: &Studio, p: Paint) -> El {
+    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), actions(s, p)])
 }
 
 /// A tile on a surface: its name and token, bottom left.
@@ -44,7 +45,7 @@ fn surfaces(p: Paint) -> El {
         .child(tile(p, "tile-card", "Card", "raised", c.bg_base, &e.raised))
         .child(tile(p, "tile-floating", "Floating", "floating", c.bg_base, &e.floating))
         .child(tile(p, "tile-overlay", "Overlay", "overlay", c.surface_raised, &e.overlay));
-    SettingsSection::new("surfaces", "Surfaces").caption(p, "On the window's deepest fill").row(tiles).build(p)
+    SettingsSection::new("surfaces", "Surfaces").caption("On the window's deepest fill").row(tiles).build(p)
 }
 
 fn borders(p: Paint) -> El {
@@ -89,7 +90,7 @@ fn borders(p: Paint) -> El {
         .child(line("border_strong", c.border_strong))
         .child(line("border_focus", c.border_focus));
     SettingsSection::new("borders", "Radii and borders")
-        .caption(p, format!("{} profile · {:.1} pt hairline", p.profile.label(), p.hair))
+        .caption(format!("{} profile · {:.1} pt hairline", p.profile.label(), p.hair))
         .row(radii)
         .row(lines)
         .build(p)
@@ -121,22 +122,36 @@ fn status(p: Paint) -> El {
         .key("badges")
         .gap(8.0)
         .center_y()
+        .flex_wrap()
         .child(Badge::new("Neutral").build(p.k))
         .child(Badge::new("Accent").variant(BadgeVariant::Accent).build(p.k))
         .child(Badge::new("Success").variant(BadgeVariant::Success).build(p.k))
         .child(Badge::new("Warning").variant(BadgeVariant::Warning).build(p.k))
         .child(Badge::new("Danger").variant(BadgeVariant::Danger).build(p.k));
     let dot = |key: &str, tone: Tone, copy: &str| {
-        row().key(key.to_owned()).gap(6.0).center_y().child(p.dot(tone)).child(text(copy.to_owned()).font(p.tag()).color(p.tone(tone)))
+        row()
+            .key(key.to_owned())
+            .gap(6.0)
+            .center_y()
+            .child(p.dot(tone))
+            .child(text(copy.to_owned()).font(p.tag()).color(p.tone(tone)))
     };
     let dots = row()
         .key("dots")
         .gap(14.0)
         .center_y()
+        .flex_wrap()
         .child(dot("dot-success", Tone::Success, "Connected"))
         .child(dot("dot-warning", Tone::Warning, "Waiting"))
         .child(dot("dot-danger", Tone::Danger, "Failed"))
-        .child(row().key("dot-live").gap(6.0).center_y().child(p.pulsing_dot(Tone::Accent)).child(text("Live").font(p.tag()).color(p.accent())));
+        .child(
+            row()
+                .key("dot-live")
+                .gap(6.0)
+                .center_y()
+                .child(p.pulsing_dot(Tone::Accent))
+                .child(text("Live").font(p.tag()).color(p.accent())),
+        );
     SettingsSection::new("status", "Status")
         .row(SettingsRow::new("badges-row", "Badges").control(badges).build(p))
         .row(SettingsRow::new("dots-row", "Status dots").control(dots).build(p))
@@ -145,15 +160,13 @@ fn status(p: Paint) -> El {
         .build(p)
 }
 
-fn actions(p: Paint) -> El {
+fn actions(s: &Studio, p: Paint) -> El {
     let button = |key: &str, label: &str, variant: ButtonVariant, disabled: bool| {
         Button::new(label)
             .variant(variant)
             .control_size(ControlSize::Large)
             .disabled(disabled)
             .build(p.k)
-            .px(12.0)
-            .radius(p.m.radii.md)
             .key(key.to_owned())
     };
     let buttons = row()
@@ -169,6 +182,59 @@ fn actions(p: Paint) -> El {
         .child(button("button-ghost", "Customize…", ButtonVariant::GhostMuted, false))
         .child(button("button-danger", "Delete", ButtonVariant::Danger, false))
         .child(button("button-disabled", "Disabled", ButtonVariant::Neutral, true));
+
+    let toast_triggers = row()
+        .key("toast-triggers")
+        .gap(8.0)
+        .center_y()
+        .flex_wrap()
+        .child(
+            Button::new("Success")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.toast(
+                        Toast::success("Workspace synced")
+                            .key("demo-sync")
+                            .description("Click again to pulse in place."),
+                        tx,
+                    );
+                })
+                .build(p.k)
+                .key("toast-success"),
+        )
+        .child(
+            Button::new("Warning")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.toast(Toast::warning("Offline mode").description("Edits queue locally."), tx);
+                })
+                .build(p.k)
+                .key("toast-warning"),
+        )
+        .child(
+            Button::new("Danger")
+                .variant(ButtonVariant::Neutral)
+                .control_size(ControlSize::Small)
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.toast(Toast::danger("Upload failed").description("Check your connection."), tx);
+                })
+                .build(p.k)
+                .key("toast-danger"),
+        );
+
+    let copy_token = CopyButton::new(
+        "copy-token",
+        "anomaly-rune-ui 0.0.1",
+        &s.copy_demo,
+        |s: &mut Studio| &mut s.copy_demo,
+    )
+    .label("Copy token")
+    .copied_label("Copied")
+    .show_label(true)
+    .build(p);
+
     let callouts = col()
         .key("callouts")
         .gap(8.0)
@@ -176,5 +242,21 @@ fn actions(p: Paint) -> El {
         .child(Callout::warning().title("Beta channel").description("Builds arrive a week or two early and may be rough.").build(p.k))
         .child(Callout::success().title("All set").description("Every permission Anomaly Studio needs is granted.").build(p.k))
         .child(Callout::danger().title("Can't reach the vault").description("Check your connection and try again.").build(p.k));
-    SettingsSection::new("actions", "Buttons and callouts").row(buttons).below(callouts).build(p)
+
+    SettingsSection::new("actions", "Buttons, toasts and callouts")
+        .row(buttons)
+        .row(
+            SettingsRow::new("toasts-row", "Sonner toast stack")
+                .description("Hover the stack to expand and pause timers.")
+                .control(toast_triggers)
+                .build(p),
+        )
+        .row(
+            SettingsRow::new("copy-row", "Copy micro-interaction")
+                .description("1.2s spring morph to a success checkmark.")
+                .control(copy_token)
+                .build(p),
+        )
+        .below(callouts)
+        .build(p)
 }

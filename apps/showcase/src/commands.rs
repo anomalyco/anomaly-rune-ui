@@ -1,6 +1,7 @@
-//! Everything ⌘K can do in Anomaly Studio, and running it.
+//! Everything ⌘K can do in Anomaly Studio, including drill-down submenu steps for Appearance,
+//! Density, and Modals, plus leaf actions that fire Sonner toasts.
 
-use anomaly_rune_ui::{DensityProfile, PaletteItem, ScrimBounds};
+use anomaly_rune_ui::{DensityProfile, PaletteItem, PaletteStep, ScrimBounds, Toast};
 use rune::Tx;
 use rune_theme_opencode::icons;
 
@@ -24,44 +25,101 @@ pub fn items(s: &Studio, dark: bool) -> Vec<PaletteItem> {
         })
         .collect();
     items.extend([
-        PaletteItem::new("light", "Light appearance", LOOK)
+        PaletteItem::new("menu-appearance", "Switch appearance…", LOOK)
             .icon(&icons::APPEARANCE)
-            .subtitle(if dark { "Switch" } else { "Current" })
-            .aliases(&["theme", "day"]),
-        PaletteItem::new("dark", "Dark appearance", LOOK)
-            .icon(&icons::APPEARANCE)
-            .subtitle(if dark { "Current" } else { "Switch" })
-            .aliases(&["theme", "night"]),
-    ]);
-    for profile in DensityProfile::ALL {
-        let current = profile == s.profile;
-        items.push(
-            PaletteItem::new(format!("density-{}", profile.label().to_lowercase()), format!("{} density", profile.label()), LOOK)
-                .icon(&icons::SLIDERS)
-                .subtitle(if current { "Current" } else { "Profile" })
-                .aliases(&["density", "spacing", "profile"]),
-        );
-    }
-    items.extend([
-        PaletteItem::new("modal-confirm", "Open confirmation modal", MODALS).icon(&icons::LAYOUT_RIGHT).subtitle("Narrow · 460"),
-        PaletteItem::new("modal-form", "Open form modal", MODALS).icon(&icons::LAYOUT_RIGHT).subtitle("Medium · 560"),
-        PaletteItem::new("modal-reference", "Open reference modal", MODALS)
+            .subtitle(if dark { "Dark" } else { "Light" })
+            .aliases(&["theme", "dark", "light", "day", "night"])
+            .submenu(),
+        PaletteItem::new("menu-density", "Switch density…", LOOK)
+            .icon(&icons::SLIDERS)
+            .subtitle(s.profile.label())
+            .aliases(&["density", "spacing", "profile", "utility", "vault", "workspace"])
+            .submenu(),
+        PaletteItem::new("menu-modals", "Open modal…", MODALS)
             .icon(&icons::LAYOUT_RIGHT)
-            .subtitle("Wide · 640")
-            .aliases(&["keyboard", "cheatsheet"]),
-        PaletteItem::new("scrim-inset", "Content-inset scrim", MODALS)
+            .subtitle("Narrow, Medium, Wide")
+            .aliases(&["dialog", "sheet", "confirm", "form", "reference"])
+            .submenu(),
+        PaletteItem::new("scrim-toggle", "Toggle scrim bounds", MODALS)
             .icon(&icons::LAYOUT_LEFT_PARTIAL)
-            .subtitle(if s.scrim == ScrimBounds::ContentInset { "Current" } else { "Scrim" }),
-        PaletteItem::new("scrim-window", "Full-window scrim", MODALS)
-            .icon(&icons::LAYOUT_LEFT_FULL)
-            .subtitle(if s.scrim == ScrimBounds::Window { "Current" } else { "Scrim" }),
-        PaletteItem::new("check-updates", "Check for updates", ACTIONS).icon(&icons::REFRESH).aliases(&["upgrade", "version"]),
-        PaletteItem::new("grant-all", "Grant all permissions", ACTIONS).icon(&icons::CIRCLE_CHECK).aliases(&["allow"]),
-        PaletteItem::new("reset-permissions", "Reset permissions", ACTIONS).icon(&icons::OUTLINE_RESET),
-        PaletteItem::new("reset-shortcuts", "Reset shortcuts", ACTIONS).icon(&icons::OUTLINE_RESET).aliases(&["hotkeys"]),
-        PaletteItem::new("toggle-login", "Toggle launch at login", ACTIONS).icon(&icons::OUTLINE_ROTATE_CLOCKWISE).aliases(&["startup"]),
+            .subtitle(match s.scrim {
+                ScrimBounds::ContentInset => "Content inset",
+                ScrimBounds::Window => "Full window",
+            })
+            .aliases(&["scrim", "inset", "window"]),
+        PaletteItem::new("check-updates", "Check for updates", ACTIONS)
+            .icon(&icons::REFRESH)
+            .aliases(&["upgrade", "version"]),
+        PaletteItem::new("grant-all", "Grant all permissions", ACTIONS)
+            .icon(&icons::CIRCLE_CHECK)
+            .aliases(&["allow"]),
+        PaletteItem::new("reset-permissions", "Reset permissions", ACTIONS)
+            .icon(&icons::OUTLINE_RESET),
+        PaletteItem::new("reset-shortcuts", "Reset shortcuts", ACTIONS)
+            .icon(&icons::OUTLINE_RESET)
+            .aliases(&["hotkeys"]),
+        PaletteItem::new("toggle-login", "Toggle launch at login", ACTIONS)
+            .icon(&icons::OUTLINE_ROTATE_CLOCKWISE)
+            .aliases(&["startup"]),
+        PaletteItem::new("sample-toast", "Show sample toast", ACTIONS)
+            .icon(&icons::NOTIFICATIONS)
+            .subtitle("Repeat to pulse")
+            .aliases(&["notify", "sonner", "pulse"]),
     ]);
     items
+}
+
+pub fn appearance_step(dark: bool) -> PaletteStep {
+    PaletteStep::new(
+        "appearance",
+        "Appearance",
+        vec![
+            PaletteItem::new("light", "Light appearance", LOOK)
+                .icon(&icons::APPEARANCE)
+                .subtitle(if dark { "Switch" } else { "Current" })
+                .aliases(&["day"]),
+            PaletteItem::new("dark", "Dark appearance", LOOK)
+                .icon(&icons::APPEARANCE)
+                .subtitle(if dark { "Current" } else { "Switch" })
+                .aliases(&["night"]),
+        ],
+    )
+}
+
+pub fn density_step(current: DensityProfile) -> PaletteStep {
+    let items = DensityProfile::ALL
+        .into_iter()
+        .map(|profile| {
+            let sub = if profile == current { "Current" } else { "Profile" };
+            PaletteItem::new(
+                format!("density-{}", profile.label().to_lowercase()),
+                format!("{} density", profile.label()),
+                LOOK,
+            )
+            .icon(&icons::SLIDERS)
+            .subtitle(sub)
+        })
+        .collect();
+    PaletteStep::new("density", "Density", items)
+}
+
+pub fn modals_step() -> PaletteStep {
+    PaletteStep::new(
+        "modals",
+        "Modals",
+        vec![
+            PaletteItem::new("modal-confirm", "Confirmation modal", MODALS)
+                .icon(&icons::CIRCLE_EXCLAMATION)
+                .subtitle("Narrow · 460"),
+            PaletteItem::new("modal-form", "Form modal", MODALS)
+                .icon(&icons::EDIT)
+                .subtitle("Medium · 560"),
+            PaletteItem::new("modal-reference", "Reference modal", MODALS)
+                .icon(&rune_kit::glyphs::KEYBOARD)
+                .subtitle("Wide · 640")
+                .aliases(&["keyboard", "cheatsheet"]),
+        ],
+    )
 }
 
 fn aliases(pane: Pane) -> &'static [&'static str] {
@@ -75,41 +133,79 @@ fn aliases(pane: Pane) -> &'static [&'static str] {
     }
 }
 
-/// Runs the command `id` (the palette has already closed).
+/// Runs the command `id` (leaf commands have already closed the palette; submenu items keep it
+/// open and push a drill-down step).
 pub fn run(s: &mut Studio, id: &str, tx: &mut Tx) {
-    if let Some(pane) = id.strip_prefix("go-").and_then(|key| Pane::ALL.into_iter().find(|p| p.key() == key)) {
+    if let Some(pane) = id.strip_prefix("go-").and_then(Pane::from_key) {
         s.go(pane);
         return;
     }
-    if let Some(profile) =
-        id.strip_prefix("density-").and_then(|name| DensityProfile::ALL.into_iter().find(|p| p.label().eq_ignore_ascii_case(name)))
+    if let Some(profile) = id
+        .strip_prefix("density-")
+        .and_then(|name| DensityProfile::ALL.into_iter().find(|p| p.label().eq_ignore_ascii_case(name)))
     {
         s.profile = profile;
-        s.notify(format!("{} density", profile.label()), tx);
+        s.toast(Toast::success(format!("{} density", profile.label())), tx);
         return;
     }
     match id {
-        "light" => s.set_dark(false, tx),
-        "dark" => s.set_dark(true, tx),
+        "menu-appearance" => {
+            let dark = s.dark.unwrap_or(false);
+            s.palette.push_step(appearance_step(dark));
+        }
+        "menu-density" => s.palette.push_step(density_step(s.profile)),
+        "menu-modals" => s.palette.push_step(modals_step()),
+        "light" => {
+            s.set_dark(false, tx);
+            s.toast(Toast::new("Light appearance"), tx);
+        }
+        "dark" => {
+            s.set_dark(true, tx);
+            s.toast(Toast::new("Dark appearance"), tx);
+        }
         "modal-confirm" => s.open_modal(ModalKind::Confirm),
         "modal-form" => s.open_modal(ModalKind::Form),
         "modal-reference" => s.open_modal(ModalKind::Reference),
-        "scrim-inset" => s.scrim = ScrimBounds::ContentInset,
-        "scrim-window" => s.scrim = ScrimBounds::Window,
+        "scrim-toggle" => {
+            s.scrim = match s.scrim {
+                ScrimBounds::ContentInset => ScrimBounds::Window,
+                ScrimBounds::Window => ScrimBounds::ContentInset,
+            };
+            let label = match s.scrim {
+                ScrimBounds::ContentInset => "Content-inset scrim",
+                ScrimBounds::Window => "Full-window scrim",
+            };
+            s.toast(Toast::new(label), tx);
+        }
         "check-updates" => {
             s.go(Pane::About);
             s.update_action(tx);
         }
         "grant-all" => {
             s.grant_all();
-            s.notify("All permissions granted", tx);
+            s.toast(Toast::success("All permissions granted").action("undo-permissions", "Undo"), tx);
         }
-        "reset-permissions" => s.reset_permissions(),
+        "reset-permissions" => {
+            s.reset_permissions();
+            s.toast(Toast::warning("Permissions reset").action("undo-permissions", "Undo"), tx);
+        }
         "reset-shortcuts" => {
             s.reset_shortcuts();
-            s.notify("Shortcuts reset", tx);
+            s.toast(Toast::new("Shortcuts reset").action("undo-shortcuts", "Undo"), tx);
         }
-        "toggle-login" => s.general.launch_at_login = !s.general.launch_at_login,
+        "toggle-login" => {
+            s.general.launch_at_login = !s.general.launch_at_login;
+            let state = if s.general.launch_at_login { "On" } else { "Off" };
+            s.toast(Toast::new(format!("Launch at login: {state}")), tx);
+        }
+        "sample-toast" => {
+            s.toast(
+                Toast::success("Saved workspace")
+                    .key("sample-save")
+                    .description("Trigger again while in front to pulse."),
+                tx,
+            );
+        }
         _ => {}
     }
 }

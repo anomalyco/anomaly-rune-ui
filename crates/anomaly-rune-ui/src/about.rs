@@ -1,9 +1,13 @@
-//! An app's About pane: its mark, name, version and channel, the update status with its one
-//! action, and a card of links.
+//! An app's About pane: custom or default Anomaly mark, name, copyable version and channel,
+//! optional software update card, optional links card, and optional extra sections (such as a
+//! feathered release-notes disclosure).
 
-use rune::{El, Icon, Tx, col, el, icon, row, text};
+use std::rc::Rc;
+
+use rune::{El, Icon, StateAccess, Tx, TxHandler, col, el, icon, row, text};
 use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
 
+use crate::copy::{CopyButton, CopyButtonState};
 use crate::settings::{SettingsRow, SettingsSection};
 use crate::theme::{Paint, Tone};
 
@@ -87,7 +91,7 @@ pub static ANOMALY_MARK: Icon = Icon {
     body: r#"<path d="M12 3.5 21 19.5H3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="14.2" cy="14.6" r="2.1" fill="currentColor"/>"#,
 };
 
-/// The app's emblem at `size`: the mark in white on a rounded square of the brand's ember.
+/// The default Anomaly emblem at `size`: the mark in white on a rounded square of the brand's ember.
 pub fn app_mark(p: Paint, size: f32) -> El {
     let dark = p.dark();
     let top = rune_theme_opencode::ember(dark, 8);
@@ -104,15 +108,25 @@ pub fn app_mark(p: Paint, size: f32) -> El {
         .a11y_hidden()
 }
 
-/// The About pane.
+type LinkHandler = Rc<dyn Fn(StateAccess<'_>, &str, &mut Tx)>;
+
+/// The About pane. Apps can supply their own [`Self::mark`], optional updater callback
+/// ([`Self::on_update`]), optional copyable version control ([`Self::copy_version`]), links
+/// ([`Self::on_link`]), and extra sections ([`Self::extra`]).
 pub struct AboutPane {
     name: String,
     tagline: String,
     version: String,
     build: String,
     channel: Channel,
-    update: UpdateStatus,
+    mark: Option<El>,
+    update_icon: Option<&'static Icon>,
+    update: Option<UpdateStatus>,
+    on_update: Option<TxHandler>,
+    version_copy: Option<El>,
     links: Vec<AboutLink>,
+    on_link: Option<LinkHandler>,
+    extras: Vec<El>,
     copyright: Option<String>,
 }
 
@@ -124,8 +138,14 @@ impl AboutPane {
             version: version.into(),
             build: String::new(),
             channel: Channel::Stable,
-            update: UpdateStatus::UpToDate,
+            mark: None,
+            update_icon: None,
+            update: None,
+            on_update: None,
+            version_copy: None,
             links: Vec::new(),
+            on_link: None,
+            extras: Vec::new(),
             copyright: None,
         }
     }
@@ -145,8 +165,48 @@ impl AboutPane {
         self
     }
 
+    /// Replaces the default [`app_mark`] emblem with an app-specific 64×64 mark.
+    pub fn mark(mut self, mark: El) -> Self {
+        self.mark = Some(mark);
+        self
+    }
+
+    /// Overrides the leading icon on the Software update row.
+    pub fn update_icon(mut self, glyph: &'static Icon) -> Self {
+        self.update_icon = Some(glyph);
+        self
+    }
+
     pub fn update(mut self, update: UpdateStatus) -> Self {
-        self.update = update;
+        self.update = Some(update);
+        self
+    }
+
+    pub fn on_update<S: 'static>(mut self, check: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.on_update = Some(TxHandler::new(check));
+        self
+    }
+
+    /// Attaches a copy-version micro-interaction button beside the version stamp.
+    pub fn copy_version<S: 'static>(
+        mut self,
+        p: Paint,
+        state: &CopyButtonState,
+        access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
+        on_copy: impl Fn(&mut S, &mut Tx) + 'static,
+    ) -> Self {
+        let payload = if self.build.is_empty() {
+            format!("{} {}", self.name, self.version)
+        } else {
+            format!("{} {} ({})", self.name, self.version, self.build)
+        };
+        self.version_copy = Some(
+            CopyButton::new("copy-version", payload, state, access)
+                .label("Copy version")
+                .copied_label("Copied version")
+                .on_copy(on_copy)
+                .build(p),
+        );
         self
     }
 
@@ -155,29 +215,44 @@ impl AboutPane {
         self
     }
 
+    pub fn on_link<S: 'static>(mut self, open: impl Fn(&mut S, &str, &mut Tx) + 'static) -> Self {
+        self.on_link = Some(Rc::new(move |s: StateAccess<'_>, id: &str, tx: &mut Tx| {
+            if let Some(state) = s.cast::<S>() {
+                open(state, id, tx);
+            }
+        }));
+        self
+    }
+
+    /// Appends an extra section between Updates/Links and copyright (for example release notes).
+    pub fn extra(mut self, section: El) -> Self {
+        self.extras.push(section);
+        self
+    }
+
     pub fn copyright(mut self, copyright: impl Into<String>) -> Self {
         self.copyright = Some(copyright.into());
         self
     }
 
-    /// The pane: `check` runs the update row's action, `open` a link by its id.
-    pub fn build<S: 'static>(
-        self,
-        p: Paint,
-        check: impl Fn(&mut S, &mut Tx) + 'static,
-        open: impl Fn(&mut S, &str, &mut Tx) + Clone + 'static,
-    ) -> El {
+    pub fn build(self, p: Paint) -> El {
         let version_line = if self.build.is_empty() {
             format!("Version {}", self.version)
         } else {
             format!("Version {} ({})", self.version, self.build)
         };
+        let version_row = row()
+            .key("version-line")
+            .gap(4.0)
+            .center_y()
+            .child(text(version_line).key("version").font(p.tabular(p.meta())).color(p.faint()))
+            .children(self.version_copy);
         let identity = row()
             .key("identity")
             .mx(p.m.row_px)
             .gap(16.0)
             .center_y()
-            .child(app_mark(p, 64.0))
+            .child(self.mark.unwrap_or_else(|| app_mark(p, 64.0)))
             .child(
                 col()
                     .key("names")
@@ -189,64 +264,93 @@ impl AboutPane {
                             .key("name-line")
                             .gap(8.0)
                             .center_y()
-                            .child(text(self.name.clone()).key("name").role("heading").level(2).font(p.display()).color(p.text()))
-                            .child(Badge::new(self.channel.label()).variant(self.channel.badge()).build(p.k).key("channel")),
+                            .child(
+                                text(self.name.clone())
+                                    .key("name")
+                                    .role("heading")
+                                    .level(2)
+                                    .font(p.display())
+                                    .color(p.text()),
+                            )
+                            .child(
+                                Badge::new(self.channel.label())
+                                    .variant(self.channel.badge())
+                                    .build(p.k)
+                                    .key("channel"),
+                            ),
                     )
                     .children((!self.tagline.is_empty()).then(|| {
-                        text(self.tagline.clone()).key("tagline").font(p.description()).color(p.muted())
+                        text(self.tagline.clone()).key("tagline").font(p.description()).color(p.muted()).wrap()
                     }))
-                    .child(text(version_line).key("version").font(p.tabular(p.meta())).color(p.faint())),
+                    .child(version_row),
             );
 
-        let (line, tone) = self.update.line(&self.version);
-        let control = match self.update.action() {
-            Some(label) => {
-                let variant = if matches!(self.update, UpdateStatus::Available { .. }) {
-                    ButtonVariant::Contrast
-                } else {
-                    ButtonVariant::Neutral
-                };
-                Button::new(label)
-                    .variant(variant)
-                    .control_size(ControlSize::Large)
-                    .on_press_tx(check)
-                    .build(p.k)
-                    .px(12.0)
-                    .radius(p.m.radii.md)
-                    .key("update-action")
-            }
-            None => row()
-                .key("checking")
-                .gap(8.0)
-                .pr(4.0)
-                .center_y()
-                .child(p.pulsing_dot(Tone::Accent))
-                .child(text("Checking").font(p.strong()).color(p.accent())),
-        };
-        let updates = SettingsSection::new("updates", "Updates")
-            .row(SettingsRow::new("update-status", "Software update").icon(&ANOMALY_MARK).status(line, tone).control(control).build(p));
-
-        let mut links = SettingsSection::new("links", "Links");
-        for link in self.links {
-            let open = open.clone();
-            let id = link.id.clone();
-            let chevron = icon(p.k.glyph.caret_right, 16.0).key("chevron").color(p.k.c.icon_faint).a11y_hidden();
-            links = links.row(
-                p.k.interactive(
-                    SettingsRow::new(format!("link-{}", link.id), link.title).icon(link.icon).description(link.detail).control(chevron).build(p),
+        let updates = self.update.map(|update| {
+            let (line, tone) = update.line(&self.version);
+            let control = match update.action() {
+                Some(label) => {
+                    let variant = if matches!(update, UpdateStatus::Available { .. }) {
+                        ButtonVariant::Contrast
+                    } else {
+                        ButtonVariant::Neutral
+                    };
+                    let mut built = Button::new(label)
+                        .variant(variant)
+                        .control_size(ControlSize::Large)
+                        .build(p.k)
+                        .key("update-action");
+                    if let Some(check) = self.on_update {
+                        built = built.on_press_handler(check);
+                    }
+                    built
+                }
+                None => row()
+                    .key("checking")
+                    .gap(8.0)
+                    .pr(4.0)
+                    .center_y()
+                    .child(p.pulsing_dot(Tone::Accent))
+                    .child(text("Checking").font(p.strong()).color(p.accent())),
+            };
+            let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
+            SettingsSection::new("updates", "Updates")
+                .row(
+                    SettingsRow::new("update-status", "Software update")
+                        .icon(glyph)
+                        .status(line, tone)
+                        .control(control)
+                        .build(p),
                 )
-                .role("link")
-                .focusable(true)
-                .on_press_tx(move |s: &mut S, tx: &mut Tx| open(s, &id, tx)),
-            );
-        }
+                .build(p)
+        });
+
+        let links = (!self.links.is_empty()).then(|| {
+            let mut section = SettingsSection::new("links", "Links");
+            let on_link = self.on_link;
+            for link in self.links {
+                let id = link.id.clone();
+                let mut row_builder = SettingsRow::new(format!("link-{}", link.id), link.title)
+                    .icon(link.icon)
+                    .description(link.detail);
+                if let Some(ref open) = on_link {
+                    let open = Rc::clone(open);
+                    row_builder = row_builder.link_handler(TxHandler::from_erased(move |s, tx| open(s, &id, tx)));
+                }
+                section = section.row(row_builder.build(p));
+            }
+            section.build(p)
+        });
 
         col()
             .key("about")
             .gap(p.m.section_gap)
             .child(identity)
-            .child(updates.build(p))
-            .child(links.build(p))
-            .children(self.copyright.map(|c| text(c).key("copyright").mx(p.m.row_px).font(p.meta()).color(p.faint())))
+            .children(updates)
+            .children(self.extras)
+            .children(links)
+            .children(
+                self.copyright
+                    .map(|c| text(c).key("copyright").mx(p.m.row_px).font(p.meta()).color(p.faint())),
+            )
     }
 }
