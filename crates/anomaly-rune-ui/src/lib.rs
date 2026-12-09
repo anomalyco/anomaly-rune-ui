@@ -2,9 +2,10 @@
 //!
 //! Anomaly's own shared UI layer on [Rune](https://github.com/anomalyco/rune): one theme and a
 //! cohesive set of components lifted from Hex, Spaceman, Deadbolt, and OpenCode so every Anomaly
-//! app draws borders, radii, spacing, keycaps, settings rows, disclosures, callouts, toasts,
-//! modals, pickers, the sidebar and the ⌘K palette the same way, lit from one overhead light
-//! ([`surface`]) and moving on one motion grammar ([`motion`]).
+//! app draws borders, radii, spacing, keycaps, settings rows, disclosures, callouts, status
+//! pills, empty states, toasts, modals, pickers, action menus, the sidebar and the ⌘K palette the
+//! same way, lit from one overhead light ([`surface`]) and moving on one motion grammar
+//! ([`motion`]).
 //!
 //! Plain Rust on `rune`, `rune-headless` and `rune-kit`: no token files, no exporters. Git-pinned
 //! only and never published; it breaks freely while it settles.
@@ -25,8 +26,10 @@ pub mod about;
 pub mod callout;
 pub mod color;
 pub mod copy;
+pub mod empty_state;
 pub mod keycaps;
 pub mod layout;
+pub mod menu;
 pub mod modal;
 pub mod motion;
 pub mod palette;
@@ -35,6 +38,7 @@ pub mod picker;
 pub mod settings;
 pub mod settings_search;
 pub mod shortcut_recorder;
+pub mod status_pill;
 pub mod surface;
 pub mod theme;
 pub mod toast;
@@ -51,6 +55,7 @@ pub use color::StatusPalette;
 pub use copy::COPY_DURATION;
 pub use copy::CopyButton;
 pub use copy::CopyButtonState;
+pub use empty_state::EmptyState;
 pub use keycaps::Held;
 pub use keycaps::KeySize;
 pub use keycaps::Material;
@@ -59,6 +64,11 @@ pub use keycaps::keycap;
 pub use keycaps::keycaps;
 pub use keycaps::tray;
 pub use keycaps::tray_held;
+pub use menu::ActionMenu;
+pub use menu::MenuEntry;
+pub use menu::MenuItem;
+pub use menu::MenuKey;
+pub use menu::MenuState;
 pub use modal::ModalPanel;
 pub use modal::ModalSheet;
 pub use modal::ScrimBounds;
@@ -103,6 +113,8 @@ pub use shortcut_recorder::Reserved;
 pub use shortcut_recorder::ShortcutRecorder;
 pub use shortcut_recorder::ShortcutRecorderState;
 pub use shortcut_recorder::problem;
+pub use status_pill::PillColors;
+pub use status_pill::StatusPill;
 pub use surface::SurfaceLevel;
 pub use theme::DensityProfile;
 pub use theme::HEADER_H;
