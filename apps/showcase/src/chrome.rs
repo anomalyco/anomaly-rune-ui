@@ -1,10 +1,10 @@
-//! The window: responsive SettingsShell (sidebar >= 800pt, compact top bar < 800pt) with one
-//! combined inline Settings search + ⌘K Quick Jump row, grouped nav, appearance/density switches,
-//! modals, ⌘K drill-down palette, and Sonner ToastOverlay.
+//! The window: responsive SettingsShell (sidebar >= 800pt, compact top bar < 800pt) in the
+//! chosen ShellStyle, with one combined inline Settings search + ⌘K Quick Jump row, grouped nav,
+//! appearance/density switches, modals, ⌘K drill-down palette, and Sonner ToastOverlay.
 
 use anomaly_rune_ui::{
     CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, Segmented, SettingsSearch, SettingsShell,
-    SidebarState, StatusPill, ToastOverlay, Tone, app_mark, nav_group,
+    ShellStyle, SidebarState, StatusPill, ToastOverlay, Tone, app_mark, nav_group,
 };
 use rune::{Cx, El, Tx, col, row, text};
 
@@ -26,6 +26,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         shell = shell.action(actions::header_button(s, p, &mut layer));
     }
     let shell = shell
+        .style(s.shell)
         .head(identity(p))
         .head(search_bar.clone().mb(6.0))
         .compact_head(search_and_jump_compact(s, p, &mut layer))
@@ -122,6 +123,7 @@ fn nav(s: &Studio, p: Paint) -> Vec<El> {
     let item = |pane: Pane| {
         let mut item = NavItem::new(format!("nav-{}", pane.key()), pane.icon(), pane.title())
             .selected(s.pane == pane)
+            .shell(s.shell)
             .on_press(move |s: &mut Studio| s.go(pane));
         if pane == Pane::Permissions && required > 0 {
             let count = StatusPill::new(required.to_string()).key("count").tone(Tone::Warning).tabular(true).compact(true);
@@ -141,9 +143,9 @@ fn nav(s: &Studio, p: Paint) -> Vec<El> {
     ]
 }
 
-/// The sidebar's width less its insets: what its foot's controls get.
-pub fn sidebar_room(p: Paint, sidebar: &SidebarState) -> f32 {
-    sidebar.room(p)
+/// The sidebar's width less its insets in `style`: what its foot's controls get.
+pub fn sidebar_room(p: Paint, sidebar: &SidebarState, style: ShellStyle) -> f32 {
+    sidebar.room_in(p, style)
 }
 
 /// The density switch at `width`, every profile's name whole: it tightens its segments'
@@ -178,51 +180,55 @@ fn compact_appearance(dark: bool, p: Paint) -> El {
 
 /// The sidebar's foot: a hairline off the list above, the appearance and density switches,
 /// and the version. Labels and the version sit on the list's text spine; the switches span the
-/// same edges as the search field and the nav pills.
+/// same edges as the search field and the nav pills. The flush sidebar drops the rule and the
+/// labels; the island sets its rule in from its rounded sides.
 fn switches(s: &Studio, p: Paint, dark: bool) -> El {
-    let width = sidebar_room(p, &s.sidebar);
+    let width = sidebar_room(p, &s.sidebar, s.shell);
     let label = |key: &str, copy: &str| {
         text(copy.to_owned()).key(key.to_owned()).font(p.tag()).color(p.faint()).px(p.m.sidebar_px)
     };
     let rule = rune::el()
         .key("foot-rule")
-        .w_full()
         .h(p.hair.max(0.5))
         .mb(6.0)
         .fill(if dark { p.k.light(0.07) } else { p.k.dark_a(0.07) })
         .a11y_hidden();
     let appearance = appearance_control("appearance-switch", dark, Some(width)).build(p);
     let density = density_control(p, s.profile, width).build(p);
-    col()
-        .key("switches")
-        .pt(12.0)
-        .gap(6.0)
-        .child(rule)
+    let version = text(format!("Version {} · alpha", s.about.version))
+        .key("version")
+        .font(p.tabular(p.meta()))
+        .color(p.faint())
+        .px(p.m.sidebar_px);
+    let foot = col().key("switches").pt(12.0).gap(6.0);
+    let rule = match s.shell {
+        ShellStyle::FlushHairline => return foot.child(appearance).child(density).child(version.pt(8.0)),
+        ShellStyle::FloatingPanel => rule.w_full(),
+        ShellStyle::FloatingSidebar => rule.mx(p.m.sidebar_px).w(width - 2.0 * p.m.sidebar_px),
+    };
+    foot.child(rule)
         .child(label("appearance-label", "Appearance"))
         .child(appearance)
         .child(label("density-label", "Density").pt(6.0))
         .child(density)
-        .child(
-            text(format!("Version {} · alpha", s.about.version))
-                .key("version")
-                .font(p.tabular(p.meta()))
-                .color(p.faint())
-                .px(p.m.sidebar_px)
-                .pt(10.0),
-        )
+        .child(version.pt(10.0))
 }
 
 #[cfg(test)]
 mod tests {
-    use anomaly_rune_ui::{DensityProfile, Paint, SIDEBAR_MIN, SidebarState};
+    use anomaly_rune_ui::{DensityProfile, Paint, SIDEBAR_MIN, ShellStyle, SidebarState};
 
     #[test]
-    fn density_labels_read_whole_in_the_narrowest_sidebar() {
-        for dark in [false, true] {
-            for profile in DensityProfile::ALL {
-                let p = Paint::new(dark, profile, 1.0);
-                let width = super::sidebar_room(p, &SidebarState::new(SIDEBAR_MIN));
-                assert!(super::density_control(p, profile, width).labels_fit(p), "{profile:?} cut at {width} pt");
+    fn density_labels_read_whole_in_the_narrowest_sidebar_of_every_shell() {
+        for style in ShellStyle::ALL {
+            for dark in [false, true] {
+                for profile in DensityProfile::ALL {
+                    let p = Paint::new(dark, profile, 1.0);
+                    // The narrowest the style lets a drag take it.
+                    let width = super::sidebar_room(p, &SidebarState::new(SIDEBAR_MIN), style);
+                    let fits = super::density_control(p, profile, width).labels_fit(p);
+                    assert!(fits, "{style:?} {profile:?} cut at {width} pt");
+                }
             }
         }
     }

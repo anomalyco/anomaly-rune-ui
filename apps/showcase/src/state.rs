@@ -3,7 +3,7 @@
 
 use anomaly_rune_ui::{
     Channel, ConfirmState, CopyButtonState, DensityProfile, MenuState, PaletteState, PermissionStatus, PickerState, ScrimBounds,
-    SettingEntry, SettingsSearchState, ShortcutRecorderState, SidebarState, Toast, ToastHost,
+    SettingEntry, SettingsSearchState, ShellStyle, ShortcutRecorderState, SidebarState, Toast, ToastHost,
     UpdateStatus,
 };
 use rune::{Icon, Shortcut, TextEdit, Tx};
@@ -331,6 +331,8 @@ pub struct Studio {
     /// None follows the system.
     pub dark: Option<bool>,
     pub profile: DensityProfile,
+    /// How the window frames its sidebar and page.
+    pub shell: ShellStyle,
     pub sidebar: SidebarState,
     pub palette: PaletteState,
     pub search: SettingsSearchState,
@@ -359,6 +361,7 @@ impl Default for Studio {
             pane: Pane::General,
             dark: None,
             profile: DensityProfile::Utility,
+            shell: ShellStyle::FloatingPanel,
             sidebar: SidebarState::new(DensityProfile::Utility.metrics().sidebar_w),
             palette: PaletteState::default(),
             search: SettingsSearchState::default(),

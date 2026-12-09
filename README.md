@@ -35,6 +35,7 @@ cargo run -p anomaly-showcase
 - The sidebar's Permissions count is a compact StatusPill.
 - **⌘\\** or **⌘B** hides and shows the sidebar; drag the seam beside the panel to resize it.
 - The sidebar's foot switches **Light/Dark** and the **density profile** live.
+- **Appearance → Shell** (or ⌘K → **Switch shell…**) flips the window between the three `ShellStyle`s live: **Panel** (a floating content panel), **Hairline** (a flush sidebar on one hairline) and **Island** (a floating sidebar island).
 
 Debug builds include Rune's headless tooling, so you can render snapshots without a display:
 
@@ -92,7 +93,9 @@ crates/anomaly-rune-ui/src/
   layout.rs            ShellLayout breakpoints read from the layout tree
   callout.rs           Callout: a quiet tinted status note on the card edge
   settings.rs          SettingsRow / Card / Section, page, caption
-  settings/shell.rs    Responsive SettingsShell (<800pt topbar), NavItem, nav_group, scroll_body
+  settings/shell.rs    Responsive SettingsShell (<800pt topbar), scroll_body
+  settings/shell_style.rs  ShellStyle: Panel, Hairline and Island frames, their insets and paint
+  settings/nav.rs      NavItem (dressed per ShellStyle) and nav_group
   settings/sidebar.rs  SidebarState, the seam's resize handle and the floating sidebar toggle
   settings/controls.rs SettingsSelect (over rune_kit::Select), SettingsDisclosure (0.20s fold)
   settings_search.rs   Inline Settings search with fuzzy highlights and 1.2s jump-to-row flash

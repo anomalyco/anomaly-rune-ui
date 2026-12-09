@@ -327,7 +327,7 @@ fn the_sidebar_switches_read_whole_at_every_density() {
         for profile in DensityProfile::ALL {
             let p = anomaly_rune_ui::Paint::new(dark, profile, 1.0);
             let sidebar = anomaly_rune_ui::SidebarState::new(profile.metrics().sidebar_w);
-            let width = chrome::sidebar_room(p, &sidebar);
+            let width = chrome::sidebar_room(p, &sidebar, anomaly_rune_ui::ShellStyle::default());
             assert!(
                 chrome::density_control(p, profile, width).labels_fit(p),
                 "density labels cut at {profile:?} ({width} pt)"

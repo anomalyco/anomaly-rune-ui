@@ -18,9 +18,9 @@ use rune_headless::Dialog;
 use rune_kit::Kit;
 
 use crate::motion;
-use crate::settings::SidebarState;
+use crate::settings::{ShellStyle, SidebarState};
 use crate::surface::{self, SurfaceLevel};
-use crate::theme::{MODAL, ModalWidth, PANEL_INSET, PANEL_RADIUS, Paint, Tone};
+use crate::theme::{MODAL, ModalWidth, Paint, Tone};
 
 /// A modal's outer corner, drawn continuous: rounder than the window's panel behind it (and
 /// matching the command palette's), so the sheet reads as an object of its own over the page.
@@ -421,7 +421,8 @@ pub struct ModalSheet {
     close_disabled: bool,
     focus_return: Option<String>,
     close: Option<TxHandler>,
-    panel_left: Option<f32>,
+    sidebar: Option<SidebarState>,
+    shell: ShellStyle,
 }
 
 impl ModalSheet {
@@ -434,14 +435,22 @@ impl ModalSheet {
             close_disabled: false,
             focus_return: None,
             close: None,
-            panel_left: None,
+            sidebar: None,
+            shell: ShellStyle::default(),
         }
     }
 
-    /// Follows a live sidebar: a `ContentInset` scrim starts where the panel does, at the
-    /// sidebar's current width or the window's inset when it is collapsed.
+    /// Follows a live sidebar: a `ContentInset` scrim starts where the content pane does, at
+    /// the sidebar's current width or the window's edge (or inset) when it is collapsed.
     pub fn sidebar(mut self, sidebar: &SidebarState) -> Self {
-        self.panel_left = Some(sidebar.panel_left());
+        self.sidebar = Some(*sidebar);
+        self
+    }
+
+    /// The shell the modal opens over, so a `ContentInset` scrim takes its content pane's
+    /// shape: the floating panel's rounded inset box, or the full-bleed pane.
+    pub fn shell(mut self, style: ShellStyle) -> Self {
+        self.shell = style;
         self
     }
 
@@ -490,7 +499,7 @@ impl ModalSheet {
         // so there is never an un-scrimmed phantom sidebar strip on the left.
         let scoped = self.bounds == ScrimBounds::ContentInset && !p.layout.compact_nav;
         let (left, inset, radius) = if scoped {
-            (self.panel_left.unwrap_or(m.sidebar_w + PANEL_INSET), PANEL_INSET, PANEL_RADIUS)
+            self.shell.content_frame(self.sidebar.as_ref(), m.sidebar_w)
         } else {
             (0.0, 0.0, 0.0)
         };
@@ -541,7 +550,7 @@ mod tests {
     use rune::{Cx, Env, Runtime};
 
     use super::*;
-    use crate::theme::DensityProfile;
+    use crate::theme::{DensityProfile, PANEL_RADIUS};
 
     const DT: f64 = 1.0 / 60.0;
     const MESSAGE: &str = "A workspace needs a name.";

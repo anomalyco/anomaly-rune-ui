@@ -7,6 +7,7 @@ use std::rc::Rc;
 use rune::{Anim, AnimExt, Curve, Cursor, Drag, Easing, El, Phase, Spring, Tx, el, icon};
 use rune_theme_opencode::icons;
 
+use super::shell_style::ShellStyle;
 use crate::theme::{HEADER_H, PANEL_INSET, Paint, UTILITY};
 
 /// The narrowest and widest a dragged sidebar gets.
@@ -75,9 +76,18 @@ impl SidebarState {
     /// Follows the resize handle 1:1: from the width at the press, by the pointer's travel; a
     /// cancelled drag (Escape) puts the width back.
     pub fn drag(&mut self, d: &Drag) {
+        self.drag_from(d, SIDEBAR_MIN);
+    }
+
+    /// [`Self::drag`] in `style`, no narrower than [`ShellStyle::sidebar_min`].
+    pub fn drag_in(&mut self, d: &Drag, p: Paint, style: ShellStyle) {
+        self.drag_from(d, style.sidebar_min(p));
+    }
+
+    fn drag_from(&mut self, d: &Drag, min: f32) {
         match d.phase {
-            Phase::Down => self.drag = Some(self.width),
-            Phase::Move => self.width = clamp(self.drag.unwrap_or(self.width) + d.dx),
+            Phase::Down => self.drag = Some(self.width.max(min)),
+            Phase::Move => self.width = clamp(self.drag.unwrap_or(self.width) + d.dx).max(min),
             Phase::Up => {
                 if d.cancelled()
                     && let Some(from) = self.drag
@@ -89,14 +99,27 @@ impl SidebarState {
         }
     }
 
-    /// The content panel's left edge in a full-sidebar window.
+    /// The floating content panel's left edge in a full-sidebar window.
     pub fn panel_left(&self) -> f32 {
         if self.open { self.width + PANEL_INSET } else { PANEL_INSET }
     }
 
-    /// The width the sidebar's own controls get, inside its insets.
+    /// The width the sidebar's own controls get, inside its insets, in the default
+    /// [`ShellStyle::FloatingPanel`]. See [`Self::room_in`].
     pub fn room(&self, p: Paint) -> f32 {
-        self.width - p.m.sidebar_px - 2.0 * EDGE
+        self.room_in(p, ShellStyle::FloatingPanel)
+    }
+
+    /// The width the sidebar's own controls get in `style`, inside its insets (the floating
+    /// sidebar's inset from the window and its own padding included), so a foot control sized
+    /// to it never clips.
+    pub fn room_in(&self, p: Paint, style: ShellStyle) -> f32 {
+        style.room(p, self.width)
+    }
+
+    /// This sidebar as `style` draws it: no narrower than [`ShellStyle::sidebar_min`].
+    pub(crate) fn fitted(self, p: Paint, style: ShellStyle) -> Self {
+        Self { width: self.width.max(style.sidebar_min(p)), ..self }
     }
 }
 
@@ -104,22 +127,25 @@ fn clamp(width: f32) -> f32 {
     if width.is_finite() { width.clamp(SIDEBAR_MIN, SIDEBAR_MAX) } else { UTILITY.sidebar_w }
 }
 
-/// Room the pane header keeps before its title so the title clears the collapsed toggle.
-pub(crate) fn title_clearance(p: Paint, open: bool) -> f32 {
-    if open { 0.0 } else { (COLLAPSED_END + TITLE_CLEARANCE - PANEL_INSET - p.m.gutter).max(0.0) }
+/// Room the pane header keeps before its title so the title clears the collapsed toggle,
+/// wherever `style` starts the header.
+pub(crate) fn title_clearance(p: Paint, open: bool, style: ShellStyle) -> f32 {
+    let left = style.collapsed_header_left();
+    if open { 0.0 } else { (COLLAPSED_END + TITLE_CLEARANCE - left - p.m.gutter).max(0.0) }
 }
 
 pub(crate) type Access<S> = Rc<dyn Fn(&mut S) -> &mut SidebarState>;
 
-/// The seam's resize handle: an 8-point hit area between the sidebar and the panel, with a pill
-/// that waits a moment before showing on hover and tracks the pointer with no spring lag.
-pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, access: Access<S>) -> El {
+/// The seam's resize handle: an 8-point hit area between the sidebar and the pane (centred on a
+/// flush hairline), with a pill that waits a moment before showing on hover and tracks the
+/// pointer with no spring lag.
+pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyle, access: Access<S>) -> El {
     let c = &p.k.c;
     let enter = Curve::tween(0.15, Easing::cubic(0.2, 0.8, 0.2, 1.0)).delay(0.2);
     let exit = Curve::tween(0.11, Easing::cubic(0.4, 0.0, 1.0, 1.0));
     let dragging = state.is_dragging();
     el().key("sidebar-resize")
-        .absolute(state.width, 0.0)
+        .absolute(style.handle_x(state.width, HANDLE_W), 0.0)
         .w(HANDLE_W)
         .h_full()
         .center()
@@ -128,7 +154,7 @@ pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, access: A
         .hover_motion(enter, exit)
         .on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| {
             tx.instant();
-            access(s).drag(d);
+            access(s).drag_in(d, p, style);
         })
         .child(
             el().key("pill")
@@ -140,12 +166,18 @@ pub(crate) fn resize_handle<S: 'static>(p: Paint, state: SidebarState, access: A
         )
 }
 
+/// The toggle's left edge: on the sidebar content's end edge in `style` while open, past the
+/// traffic lights while collapsed.
+pub(crate) fn toggle_x(p: Paint, state: SidebarState, style: ShellStyle) -> f32 {
+    if state.open { state.width - style.sidebar_px(p).1 - TOGGLE } else { COLLAPSED_X }
+}
+
 /// One toggle that reads as the sidebar header's and the collapsed one: it rides the sidebar's
 /// edge to the collapsed spot past the traffic lights while its glyph cross-fades.
-pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, access: Access<S>) -> El {
+pub(crate) fn toggle<S: 'static>(p: Paint, state: SidebarState, style: ShellStyle, access: Access<S>) -> El {
     let c = &p.k.c;
     let open = state.open;
-    let x = if open { state.width - EDGE - TOGGLE } else { COLLAPSED_X };
+    let x = toggle_x(p, state, style);
     let inset = (TOGGLE - TOGGLE_GLYPH) / 2.0;
     let glyph = |key: &str, glyph, shown: bool| {
         icon(glyph, TOGGLE_GLYPH)

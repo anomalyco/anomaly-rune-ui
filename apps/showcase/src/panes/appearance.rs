@@ -1,4 +1,4 @@
-//! Appearance: surfaces and elevation, borders and radii, the type ramp, status pills and dots,
+//! Appearance: the window's shell, surfaces and elevation, borders and radii, the type ramp, status pills and dots,
 //! every button and live control, the toasts, copy morph and callouts that answer an action, and
 //! the empty state a list shows before it has anything in it.
 
@@ -6,7 +6,7 @@ use anomaly_rune_ui::copy::LABEL_TRAIL;
 use anomaly_rune_ui::surface::{self, SurfaceLevel};
 use anomaly_rune_ui::{
     Button, ButtonSize, ButtonTone, Callout, ConfirmButton, CopyButton, EmptyState, Paint, Segmented, SettingsRow,
-    SettingsSection, StatusPill, Toast, Tone, page,
+    SettingsSection, ShellStyle, StatusPill, Toast, Tone, page,
 };
 use rune::{Color, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Checkbox, Slider};
@@ -18,8 +18,26 @@ pub fn render(s: &Studio, p: Paint) -> El {
     page(
         p,
         "appearance",
-        [surfaces(p), borders(p), typography(p), status(p), controls(s, p), feedback(s, p), empty_state(p)],
+        [shell(s, p), surfaces(p), borders(p), typography(p), status(p), controls(s, p), feedback(s, p), empty_state(p)],
     )
+}
+
+/// The shell switch: the same three frames ⌘K's "Switch shell…" offers, applied at once.
+fn shell(s: &Studio, p: Paint) -> El {
+    let labels = ShellStyle::ALL.map(ShellStyle::label);
+    let switch = Segmented::new("shell-switch", &labels, Some(s.shell.index()))
+        .label("Shell")
+        .fit()
+        .on_pick(|s: &mut Studio, index, tx: &mut Tx| {
+            // The frame swaps in one frame: springing between layouts only drags the page.
+            tx.instant();
+            s.shell = ShellStyle::from_index(index);
+        })
+        .build(p);
+    let row = SettingsRow::new("shell-row", "Shell")
+        .description("A floating panel, a flush sidebar on a hairline, or a floating sidebar island.")
+        .control(switch);
+    SettingsSection::new("window", "Window").row(row.build(p)).build(p)
 }
 
 /// One elevation step: a step chip top right, its name and token bottom left.

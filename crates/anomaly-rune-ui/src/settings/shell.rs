@@ -1,6 +1,7 @@
 //! The settings window shell: a resizable, collapsible sidebar (`>= 800` pt) or a compact top
-//! navigation bar (`< 800` pt) beside or above a raised content panel with a header and a
-//! fading scroll body.
+//! navigation bar (`< 800` pt) beside or above the content pane, with a header and a fading
+//! scroll body. [`ShellStyle`] picks the frame: a floating panel, a flush hairline or a floating
+//! sidebar island.
 //!
 //! At rest the header and the body are one sheet. Once the body scrolls, a hairline fades in
 //! along the header's foot and the rows dissolve just under it, so the header reads as a pane of
@@ -10,12 +11,11 @@
 
 use std::rc::Rc;
 
-use rune::{
-    Anim, Current, El, Icon, Live, ScrollFade, ScrollPos, ScrollSpec, Spring, Transition, Tx, TxHandler, col, el,
-    icon, row, text,
-};
+use rune::{Anim, El, Live, ScrollFade, ScrollPos, ScrollSpec, Transition, col, el, row, text};
 
-use super::sidebar::{self, Access, EDGE, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
+use super::nav::TAB_GAP;
+use super::shell_style::{self, ISLAND_CLEAR, ISLAND_INSET, ShellStyle};
+use super::sidebar::{self, Access, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 
@@ -24,156 +24,24 @@ use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 const SCROLL_FADE: (f32, f32) = (20.0, 28.0);
 /// The gap between the header and a pane's first section at rest.
 const REST_TOP: f32 = 4.0;
-/// Left clearance for macOS traffic lights when the shell collapses into a top bar: from the
-/// bar's inset to 12 points past the zoom button.
-const TRAFFIC_LIGHT_CLEARANCE: f32 = TRAFFIC_LIGHTS_END + 12.0 - PANEL_INSET;
+/// Where the compact top bar's tools may start: 12 points past the zoom button.
+const TOOLS_START: f32 = TRAFFIC_LIGHTS_END + 12.0;
 /// The compact top bar's tool row, centred on the traffic lights' line (the pane header's
 /// centre line in the full layout).
 const TOOLS_H: f32 = 32.0;
 const TOOLS_TOP: f32 = PANEL_INSET + (HEADER_H - TOOLS_H) / 2.0;
-/// How far the compact nav strip fades an edge with tabs scrolled under it, and its tabs' gap.
+/// How far the compact nav strip fades an edge with tabs scrolled under it.
 const NAV_FADE: f32 = 24.0;
-const TAB_GAP: f32 = 2.0;
 
-const _: () = assert!(PANEL_INSET + TRAFFIC_LIGHT_CLEARANCE > TRAFFIC_LIGHTS_END, "tools clear the lights");
 const _: () = assert!(TOOLS_TOP + TOOLS_H / 2.0 == PANEL_INSET + HEADER_H / 2.0, "tools sit on the lights' line");
 /// Where the sidebar's content starts by default: under its header, which holds the traffic
 /// lights and the toggle on the pane header's centre line.
 const SIDEBAR_TOP: f32 = PANEL_INSET + HEADER_H + 8.0;
 
-/// One navigation item in the shell's sidebar (or a compact pill in the `< 800` pt top bar).
-///
-/// It changes at once: a selection or a hover lands on the next frame, never fades. In the
-/// sidebar its hit area takes half the gap to each neighbour, so the pointer is always over one.
-pub struct NavItem {
-    key: String,
-    title: String,
-    icon: &'static Icon,
-    selected: bool,
-    trailing: Option<El>,
-    press: Option<TxHandler>,
-}
+type Controls = Box<dyn FnOnce(Paint, ShellStyle) -> Vec<El>>;
 
-impl NavItem {
-    pub fn new(key: impl Into<String>, icon: &'static Icon, title: impl Into<String>) -> Self {
-        Self { key: key.into(), title: title.into(), icon, selected: false, trailing: None, press: None }
-    }
-
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    /// A count, badge or keybind at the item's end.
-    pub fn trailing(mut self, trailing: El) -> Self {
-        self.trailing = Some(trailing);
-        self
-    }
-
-    pub fn on_press<S: 'static>(mut self, f: impl Fn(&mut S) + 'static) -> Self {
-        self.press = Some(TxHandler::new(move |s: &mut S, _: &mut Tx| f(s)));
-        self
-    }
-
-    pub fn on_press_tx<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
-        self.press = Some(TxHandler::new(f));
-        self
-    }
-
-    pub fn build(self, p: Paint) -> El {
-        let c = &p.k.c;
-        let on = self.selected;
-        let compact = p.layout.compact_nav;
-        let title = text(self.title.clone())
-            .key("title")
-            .font(p.row_title())
-            .color(if on { c.text_base } else { c.text_muted })
-            .a11y_hidden();
-        let title = if compact { title } else { title.grow(1.0).truncate() };
-        let mut pill = row()
-            .key("pill")
-            .h(p.m.row_h_compact)
-            .px(if compact { 9.0 } else { p.m.sidebar_px })
-            .gap(if compact { 6.0 } else { 8.0 })
-            .center_y()
-            .radius(p.m.radii.sm)
-            .continuous_corners()
-            // The hover wash answers the whole hit area, half-gaps included.
-            .child(
-                el().key("hover")
-                    .absolute(0.0, 0.0)
-                    .w_full()
-                    .h_full()
-                    .radius(p.m.radii.sm)
-                    .continuous_corners()
-                    .fill(c.hover)
-                    .group_opacity(0.0, 1.0)
-                    .a11y_hidden(),
-            )
-            .child(icon(self.icon, p.m.icon).key("icon").color(if on { c.icon_base } else { c.icon_muted }).a11y_hidden())
-            .child(title)
-            .children(self.trailing);
-        if on {
-            pill = pill.fill(c.pressed);
-        }
-        if !compact {
-            pill = pill.w_full();
-        }
-        // Half the gap above and below belongs to this item; the pill inside it paints.
-        let half = if compact { 0.0 } else { p.m.nav_gap / 2.0 };
-        let mut item = col()
-            .key(self.key)
-            .role("button")
-            .label(self.title)
-            .h(p.m.row_h_compact + 2.0 * half)
-            .py(half)
-            .hover_group()
-            .transition(Transition::none())
-            .hover_motion(Anim::INSTANT, Anim::INSTANT)
-            .group_motion(Anim::INSTANT, Anim::INSTANT)
-            // Colours land at once; the item still rides its sidebar's flight.
-            .motion(Spring::NONE)
-            .child(pill);
-        if !compact {
-            item = item.w_full();
-        }
-        if on {
-            item = item.current(Current::Page);
-        }
-        if let Some(press) = self.press {
-            item = item.on_press(press);
-        }
-        // A click selects the page without leaving a ring behind; Tab still lands here.
-        item.focusable(true)
-            .keyboard_focus_only()
-            .focus_selected(on)
-            .focus_ring(2.0, -(half + 2.0), c.border_focus)
-    }
-}
-
-/// A quiet label over a group of navigation items in the sidebar; nothing in the compact top
-/// bar (`< 800` pt).
-pub fn nav_group(p: Paint, key: impl Into<String>, label: &str) -> El {
-    if p.layout.compact_nav {
-        // Tabs read as one strip; the groups' labels only sort the sidebar's list. It gives back
-        // the strip's gap after it, so it takes no room at all.
-        return el().key(key).w(0.0).h(0.0).mr(-TAB_GAP).a11y_hidden();
-    }
-    text(label.to_owned())
-        .key(key)
-        .role("heading")
-        .level(3)
-        .font(p.tag())
-        .color(p.faint())
-        .px(p.m.sidebar_px)
-        .pt(10.0)
-        .pb(4.0)
-}
-
-type Controls = Box<dyn FnOnce(Paint) -> Vec<El>>;
-
-/// The window: a sidebar of navigation beside a raised panel (`>= 800` pt), or a compact
-/// horizontal top bar above the full-width raised panel (`< 800` pt).
+/// The window: a sidebar of navigation beside the content pane (`>= 800` pt), or a compact
+/// horizontal top bar above the full-width pane (`< 800` pt), framed in a [`ShellStyle`].
 pub struct SettingsShell {
     title: String,
     head: Vec<El>,
@@ -187,6 +55,7 @@ pub struct SettingsShell {
     scroll_y: f32,
     sidebar: Option<SidebarState>,
     controls: Option<Controls>,
+    style: ShellStyle,
 }
 
 impl SettingsShell {
@@ -204,7 +73,15 @@ impl SettingsShell {
             scroll_y: 0.0,
             sidebar: None,
             controls: None,
+            style: ShellStyle::default(),
         }
+    }
+
+    /// How the window frames its sidebar and content ([`ShellStyle::FloatingPanel`] by
+    /// default). Give [`NavItem::shell`](super::NavItem::shell) the same style.
+    pub fn style(mut self, style: ShellStyle) -> Self {
+        self.style = style;
+        self
     }
 
     /// Content at the sidebar's top, above the navigation (an app name, a search row).
@@ -268,12 +145,13 @@ impl SettingsShell {
         let state = *state;
         let access: Access<S> = Rc::new(access);
         self.sidebar = Some(state);
-        self.controls = Some(Box::new(move |p: Paint| {
+        self.controls = Some(Box::new(move |p: Paint, style: ShellStyle| {
+            let state = state.fitted(p, style);
             let mut controls = Vec::new();
             if state.open {
-                controls.push(sidebar::resize_handle(p, state, Rc::clone(&access)));
+                controls.push(sidebar::resize_handle(p, state, style, Rc::clone(&access)));
             }
-            controls.push(sidebar::toggle(p, state, access));
+            controls.push(sidebar::toggle(p, state, style, access));
             controls
         }));
         self
@@ -285,19 +163,26 @@ impl SettingsShell {
 
     fn build_compact(self, p: Paint) -> El {
         let m = p.m;
-        let lead_pad = if self.top.is_some() { m.card_edge() } else { TRAFFIC_LIGHT_CLEARANCE };
+        let style = self.style;
+        let island = style == ShellStyle::FloatingSidebar;
+        // The bar's content edge: the window's inset, or the island's own padding inside it.
+        let edge = if island { ISLAND_INSET } else { PANEL_INSET };
+        let lead_x = if island { ISLAND_INSET + edge } else { edge };
+        let lead_pad = if self.top.is_some() { m.card_edge() } else { TOOLS_START - lead_x };
         let has_tools = !self.compact_head.is_empty() || !self.compact_foot.is_empty();
-        // Both rows share the panel's edges: the tools end on its right edge, and the first
+        // The tools sit on the lights' line whatever frames them.
+        let tools_top = TOOLS_TOP - (lead_x - edge);
+        // Both rows share the pane's edges: the tools end on its right edge, and the first
         // tab's pill starts on its left edge.
+        let framed = style != ShellStyle::FloatingPanel;
         let mut topbar = col()
             .window_drag()
-            .key("topbar")
-            .role("navigation")
+            .key(if framed { "topbar-rows" } else { "topbar" })
             .w_full()
-            .pt(if has_tools { TOOLS_TOP } else { PANEL_INSET })
-            .pb(PANEL_INSET)
-            .px(PANEL_INSET)
-            .gap(PANEL_INSET);
+            .pt(if has_tools { tools_top } else { edge })
+            .pb(edge)
+            .px(edge)
+            .gap(edge);
         if has_tools {
             topbar = topbar.child(
                 row()
@@ -329,76 +214,115 @@ impl SettingsShell {
             .focus_follows()
             .children(self.nav);
         topbar = topbar.child(nav_strip);
+        let bar = match style {
+            ShellStyle::FloatingPanel => topbar,
+            ShellStyle::FlushHairline => {
+                col().w_full().fill(style.sidebar_ground(p)).child(topbar).child(shell_style::bar_rule(p))
+            }
+            ShellStyle::FloatingSidebar => col()
+                .w_full()
+                .pt(ISLAND_INSET)
+                .px(ISLAND_INSET)
+                .child(shell_style::island(p, "island").w_full().child(topbar)),
+        };
+        let bar = if framed { bar.key("topbar").window_drag() } else { bar }.role("navigation");
         let rule = Live::new(surface::scroll_rule_opacity(self.scroll_y));
-        let panel = panel(p)
-            .mx(PANEL_INSET)
-            .mb(PANEL_INSET)
+        let pane = match style {
+            ShellStyle::FloatingPanel => panel(p).mx(PANEL_INSET).mb(PANEL_INSET),
+            _ => bleed().pl(style.content_pl()),
+        };
+        let pane = pane
             .child(header(p, &self.title, self.actions, 0.0, &rule))
             .child(pane_body(p, "body", self.body, Some(rule)));
         col()
             .key("window")
             .role("window")
-            .fill(p.k.c.bg_deep)
+            .fill(style.ground(p))
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
-            .child(topbar)
-            .child(panel)
+            .child(bar)
+            .child(pane)
     }
 
     fn build_desktop(self, p: Paint) -> El {
         let m = p.m;
-        let state = self.sidebar.unwrap_or_else(|| SidebarState::new(m.sidebar_w));
+        let style = self.style;
+        let island = style == ShellStyle::FloatingSidebar;
+        let state = self.sidebar.unwrap_or_else(|| SidebarState::new(m.sidebar_w)).fitted(p, style);
         let (open, w) = (state.open, state.width);
         let top = self.top.unwrap_or(SIDEBAR_TOP);
-        let inner = col()
+        let (pl, pr) = style.sidebar_px(p);
+        // An island travels its shadow's reach past the window's edge, so none of it lingers.
+        let gone = if island { -(w + ISLAND_CLEAR) } else { -w };
+        let mut inner = col()
             .key("sidebar-inner")
             // Pinned to the sidebar's end edge: it slides out as the sidebar narrows.
-            .absolute(if open { 0.0 } else { -w }, 0.0)
+            .absolute(if open { 0.0 } else { gone }, 0.0)
             .w(w)
             .h_full()
-            .pl(m.sidebar_px + EDGE)
-            .pr(EDGE)
+            .pl(pl)
+            .pr(pr)
             // The foot ends level with the panel's own inner rhythm, clear of the window's edge.
-            .pb(PANEL_INSET + 8.0)
+            .pb(style.sidebar_pb())
             .opacity(if open { 1.0 } else { FADE_FLOOR })
-            .opacity_motion(SIDEBAR_SPRING)
+            .opacity_motion(SIDEBAR_SPRING);
+        match style {
+            ShellStyle::FloatingPanel => {}
+            ShellStyle::FlushHairline => inner = inner.child(shell_style::hairline(p, w)),
+            ShellStyle::FloatingSidebar => inner = inner.child(shell_style::island_frame(p)),
+        }
+        let inner = inner
             // The traffic lights and the toggle's slot, on the pane header's centre line.
             .child(el().key("sidebar-header").w_full().h(top).window_drag())
             .children(self.head)
             .child(col().key("nav").role("list").focus_group().focus_follows().children(self.nav))
             .child(el().key("spacer").grow(1.0))
             .children(self.foot);
-        // The sidebar's width moves the panel's edge; its contents keep their width.
-        let sidebar = el()
+        // The sidebar's width moves the pane's edge; its contents keep their width.
+        let mut sidebar = el()
             .key("sidebar")
             .role("navigation")
             .w(if open { w } else { 0.0 })
             .h_full()
-            .clip_soft(0.0)
-            .motion(SIDEBAR_SPRING)
-            .child(inner);
-        let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open) } else { 0.0 };
+            .motion(SIDEBAR_SPRING);
+        // The island casts its shadow past its slot; the others clip at their edge.
+        if !island {
+            sidebar = sidebar.clip_soft(0.0);
+        }
+        if let (ShellStyle::FlushHairline, Some(fill)) = (style, style.sidebar_fill(p)) {
+            sidebar = sidebar.fill(fill);
+        }
+        let sidebar = sidebar.child(inner);
+        let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open, style) } else { 0.0 };
         let rule = Live::new(surface::scroll_rule_opacity(self.scroll_y));
-        let panel = panel(p)
-            .ml(PANEL_INSET)
-            .mt(PANEL_INSET)
-            .mr(PANEL_INSET)
-            .mb(PANEL_INSET)
+        let pane = match style {
+            ShellStyle::FloatingPanel => panel(p).ml(PANEL_INSET).mt(PANEL_INSET).mr(PANEL_INSET).mb(PANEL_INSET),
+            // Full bleed to the window's top, right and bottom; the header still sits on the
+            // lights' centre line.
+            _ => bleed().pt(PANEL_INSET).pl(style.content_pl()),
+        };
+        let pane = pane
             .motion(SIDEBAR_SPRING)
             .child(header(p, &self.title, self.actions, clearance, &rule))
             .child(pane_body(p, "body", self.body, Some(rule)));
+        let controls = self.controls.map(|controls| controls(p, style)).unwrap_or_default();
         row()
             .key("window")
             .role("window")
-            .fill(p.k.c.bg_deep)
+            .fill(style.ground(p))
             .w_full()
             .h_full()
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
             .child(sidebar)
-            .child(panel)
-            // The empty inset above the panel moves the window, as a titlebar does.
+            .child(pane)
+            // The empty inset above the pane moves the window, as a titlebar does.
             .child(el().key("drag-inset").absolute(0.0, 0.0).w_full().h(PANEL_INSET).window_drag())
-            .children(self.controls.map(|controls| controls(p)).unwrap_or_default())
+            .children(controls)
     }
+}
+
+/// A full-bleed content pane: no panel of its own, the window's ground is its page.
+fn bleed() -> El {
+    col().key("panel").grow(1.0).shrink().min_w(0.0).min_h(0.0).clip_soft(0.0)
 }
 
 /// The raised content panel: lit from above like every surface (a half-point rim brighter
@@ -497,3 +421,7 @@ fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
         .min_h(0.0)
         .transition(Transition::none())
 }
+
+#[cfg(test)]
+#[path = "shell_tests.rs"]
+mod tests;

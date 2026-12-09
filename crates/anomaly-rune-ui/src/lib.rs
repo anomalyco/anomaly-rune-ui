@@ -127,6 +127,7 @@ pub use settings::SettingsRow;
 pub use settings::SettingsSection;
 pub use settings::SettingsSelect;
 pub use settings::SettingsShell;
+pub use settings::ShellStyle;
 pub use settings::SidebarState;
 pub use settings::caption;
 pub use settings::nav_group;

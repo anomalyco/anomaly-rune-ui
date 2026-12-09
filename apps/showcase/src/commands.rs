@@ -1,7 +1,8 @@
 //! Everything ⌘K can do in Anomaly Studio, including drill-down submenu steps for Appearance,
-//! Density, and Modals, plus leaf actions that fire Sonner toasts.
+//! Density, Shell, and Modals, plus leaf actions that fire Sonner toasts.
 
-use anomaly_rune_ui::{DensityProfile, PaletteItem, PaletteStep, ScrimBounds, Toast};
+use anomaly_rune_ui::{DensityProfile, PaletteItem, PaletteStep, ScrimBounds, ShellStyle, Toast};
+use rune::Icon;
 use rune::Tx;
 use rune_theme_opencode::icons;
 
@@ -34,6 +35,11 @@ pub fn items(s: &Studio, dark: bool) -> Vec<PaletteItem> {
             .icon(&icons::SLIDERS)
             .subtitle(s.profile.label())
             .aliases(&["density", "spacing", "profile", "utility", "vault", "workspace"])
+            .submenu(),
+        PaletteItem::new("menu-shell", "Switch shell…", LOOK)
+            .icon(&icons::LAYOUT_LEFT_PARTIAL)
+            .subtitle(s.shell.label())
+            .aliases(&["shell", "frame", "layout", "panel", "hairline", "island", "floating"])
             .submenu(),
         PaletteItem::new("menu-modals", "Open modal…", MODALS)
             .icon(&icons::LAYOUT_RIGHT)
@@ -107,6 +113,29 @@ pub fn density_step(current: DensityProfile) -> PaletteStep {
     PaletteStep::new("density", "Density", items)
 }
 
+/// The three shells, the current one marked.
+pub fn shell_step(current: ShellStyle) -> PaletteStep {
+    let items = ShellStyle::ALL
+        .into_iter()
+        .map(|style| {
+            let (icon, blurb): (&'static Icon, _) = match style {
+                ShellStyle::FloatingPanel => (&icons::LAYOUT_LEFT_FULL, "Floating content panel"),
+                ShellStyle::FlushHairline => (&icons::LAYOUT_LEFT, "Flush sidebar, one hairline"),
+                ShellStyle::FloatingSidebar => (&icons::LAYOUT_LEFT_PARTIAL, "Floating sidebar island"),
+            };
+            PaletteItem::new(shell_id(style), format!("{} shell", style.label()), LOOK)
+                .icon(icon)
+                .subtitle(if style == current { "Current" } else { blurb })
+        })
+        .collect();
+    PaletteStep::new("shell", "Shell", items)
+}
+
+/// The command id that picks `style`: `shell-panel`, `shell-hairline` or `shell-island`.
+pub fn shell_id(style: ShellStyle) -> String {
+    format!("shell-{}", style.label().to_lowercase())
+}
+
 pub fn modals_step() -> PaletteStep {
     PaletteStep::new(
         "modals",
@@ -152,12 +181,20 @@ pub fn run(s: &mut Studio, id: &str, tx: &mut Tx) {
         s.toast(Toast::success(format!("{} density", profile.label())), tx);
         return;
     }
+    if let Some(style) = ShellStyle::ALL.into_iter().find(|style| shell_id(*style) == id) {
+        // The frame swaps in one frame, as the Appearance pane's switch does.
+        tx.instant();
+        s.shell = style;
+        s.toast(Toast::new(format!("{} shell", style.label())), tx);
+        return;
+    }
     match id {
         "menu-appearance" => {
             let dark = s.dark.unwrap_or(false);
             s.palette.push_step(appearance_step(dark));
         }
         "menu-density" => s.palette.push_step(density_step(s.profile)),
+        "menu-shell" => s.palette.push_step(shell_step(s.shell)),
         "menu-modals" => s.palette.push_step(modals_step()),
         "light" => {
             s.set_dark(false, tx);

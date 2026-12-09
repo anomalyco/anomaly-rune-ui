@@ -25,8 +25,10 @@ fn the_collapsed_toggle_sits_past_the_lights_and_the_title_clears_it() {
     assert_eq!(COLLAPSED_X, 101.0);
     for profile in crate::theme::DensityProfile::ALL {
         let p = Paint::new(true, profile, 2.0);
-        assert_eq!(title_clearance(p, true), 0.0);
-        let title_x = PANEL_INSET + title_clearance(p, false) + p.m.gutter;
-        assert!(title_x >= COLLAPSED_END + TITLE_CLEARANCE, "{profile:?}: title at {title_x}");
+        for style in ShellStyle::ALL {
+            assert_eq!(title_clearance(p, true, style), 0.0);
+            let title_x = style.collapsed_header_left() + title_clearance(p, false, style) + p.m.gutter;
+            assert!(title_x >= COLLAPSED_END + TITLE_CLEARANCE, "{style:?} {profile:?}: title at {title_x}");
+        }
     }
 }

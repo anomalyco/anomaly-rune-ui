@@ -113,6 +113,7 @@ pub fn mount(s: &Studio, p: Paint, layer: &mut Vec<El>) {
     ModalSheet::new("modal", panel)
         .bounds(s.scrim)
         .sidebar(&s.sidebar)
+        .shell(s.shell)
         .click_outside(kind != ModalKind::Confirm)
         .focus_return(kind.trigger_key())
         .on_close(close)

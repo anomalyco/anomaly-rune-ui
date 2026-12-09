@@ -1,19 +1,22 @@
-//! The settings page: a responsive shell (a resizable, collapsible sidebar beside a raised panel
-//! at `>= 800` pt, a compact top bar below `800` pt), titled sections of raised cards, rows on
-//! one text rail, inline selects, and feathered disclosures.
+//! The settings page: a responsive shell (a resizable, collapsible sidebar beside the content
+//! pane at `>= 800` pt, a compact top bar below `800` pt, framed in a [`ShellStyle`]), titled
+//! sections of raised cards, rows on one text rail, inline selects, and feathered disclosures.
 
 mod controls;
+mod nav;
 mod shell;
+mod shell_style;
 mod sidebar;
 
 pub use controls::DISCLOSURE_FEATHER;
 pub use controls::DISCLOSURE_SPRING;
 pub use controls::SettingsDisclosure;
 pub use controls::SettingsSelect;
-pub use shell::NavItem;
+pub use nav::NavItem;
+pub use nav::nav_group;
 pub use shell::SettingsShell;
-pub use shell::nav_group;
 pub use shell::scroll_body;
+pub use shell_style::ShellStyle;
 pub use sidebar::COLLAPSED_SLOT;
 pub use sidebar::SIDEBAR_MAX;
 pub use sidebar::SIDEBAR_MIN;

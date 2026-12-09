@@ -1,7 +1,8 @@
 //! Anomaly Studio: a fake Anomaly desktop utility that puts every `anomaly-rune-ui` component
 //! where a real app would. ⌘K (Ctrl+K off macOS) opens Quick Jump from anywhere; ⌘1–⌘6 switch
 //! panes; ⌘\ or ⌘B hides and shows the sidebar; the sidebar's head filters settings inline; the
-//! foot switches appearance and density.
+//! foot switches appearance and density; the Appearance pane and ⌘K's "Switch shell…" pick the
+//! window's shell (a floating panel, a flush hairline or a floating sidebar island).
 
 #![forbid(unsafe_code)]
 
@@ -11,7 +12,7 @@ mod commands;
 mod panes;
 mod state;
 
-use anomaly_rune_ui::WINDOW;
+use anomaly_rune_ui::{ShellStyle, WINDOW};
 use rune::{App, AppSpec, Chrome, Key, KeyEvent, Tx, WindowOptions};
 
 use state::{ModalKind, Pane, Studio};
@@ -54,6 +55,13 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
 fn open_general_menu(s: &mut Studio) {
     s.go(Pane::General);
     s.general_menu.open_from_keyboard(&actions::entries());
+}
+
+/// The General pane in `style`, dark or light.
+fn set_shell(s: &mut Studio, style: ShellStyle, dark: bool) {
+    s.go(Pane::General);
+    s.shell = style;
+    s.dark = Some(dark);
 }
 
 /// The General pane with its language picker open and the keyboard's highlight one row down.
@@ -162,6 +170,24 @@ fn spec() -> AppSpec<Studio> {
                 s.go(Pane::General);
                 s.sidebar.open = false;
             }),
+            ("shell-panel", |s| set_shell(s, ShellStyle::FloatingPanel, true)),
+            ("shell-panel-light", |s| set_shell(s, ShellStyle::FloatingPanel, false)),
+            ("shell-hairline", |s| set_shell(s, ShellStyle::FlushHairline, true)),
+            ("shell-hairline-light", |s| set_shell(s, ShellStyle::FlushHairline, false)),
+            ("shell-hairline-closed", |s| {
+                set_shell(s, ShellStyle::FlushHairline, true);
+                s.sidebar.open = false;
+            }),
+            ("shell-island", |s| set_shell(s, ShellStyle::FloatingSidebar, true)),
+            ("shell-island-light", |s| set_shell(s, ShellStyle::FloatingSidebar, false)),
+            ("shell-island-closed", |s| {
+                set_shell(s, ShellStyle::FloatingSidebar, true);
+                s.sidebar.open = false;
+            }),
+            ("palette-shell", |s| {
+                s.palette.open();
+                s.palette.push_step(commands::shell_step(s.shell));
+            }),
             ("narrow", |s| s.go(Pane::General)),
             ("compact", |s| s.go(Pane::General)),
         ],
@@ -197,5 +223,7 @@ fn main() {
     app().run();
 }
 
+#[cfg(test)]
+mod shell_tests;
 #[cfg(test)]
 mod tests;
