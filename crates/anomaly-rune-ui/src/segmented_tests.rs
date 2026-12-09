@@ -139,10 +139,12 @@ struct Host {
     shape: Shape,
     dark: bool,
     reduced: bool,
+    off: Option<usize>,
+    disabled: bool,
 }
 
 fn init() -> Host {
-    Host { selected: 0, shape: Shape::Equal, dark: true, reduced: false }
+    Host { selected: 0, shape: Shape::Equal, dark: true, reduced: false, off: None, disabled: false }
 }
 
 fn view(s: &Host, _: &mut Cx<Host>) -> El {
@@ -152,6 +154,11 @@ fn view(s: &Host, _: &mut Cx<Host>) -> El {
         Shape::Equal => control.width(Some(300.0)),
         Shape::Fit => control.fit(),
         Shape::Compact => control.width(Some(180.0)).compact(true),
+    };
+    let control = control.disabled(s.disabled).segment_help(1, "Kept for the fastest profile");
+    let control = match s.off {
+        Some(off) => control.segment_disabled(off, true),
+        None => control,
     };
     let control = control.on_pick(|s: &mut Host, i, _| s.selected = i);
     col().key("root").padding(20.0).child(control.build(p))
@@ -283,4 +290,90 @@ fn it_reads_as_a_named_radio_group_in_light_and_dark() {
             assert_eq!(seg.label.as_deref(), Some(*name));
         }
     }
+}
+#[test]
+fn arrows_and_home_end_step_over_the_segments_that_are_off() {
+    let on = [true, false, true];
+    let at = |from, key| step_enabled(from, &on, &plain(key), Direction::Ltr);
+    assert_eq!(at(Some(0), Key::Right), Some(2), "the off middle segment is stepped over");
+    assert_eq!(at(Some(2), Key::Right), Some(0), "and still wraps past it");
+    assert_eq!(at(Some(2), Key::Left), Some(0));
+    assert_eq!(at(Some(1), Key::Right), Some(2), "from an off segment, the next that's on");
+    assert_eq!(at(Some(1), Key::Enter), None, "Space or Return on an off segment picks nothing");
+    assert_eq!(at(Some(0), Key::Enter), Some(0));
+
+    // The ends are the first and last segments that are on.
+    let tail = [true, true, false];
+    assert_eq!(step_enabled(Some(0), &tail, &plain(Key::End), Direction::Ltr), Some(1));
+    assert_eq!(step_enabled(Some(1), &tail, &plain(Key::Home), Direction::Ltr), Some(0));
+    let head = [false, true, true];
+    assert_eq!(step_enabled(Some(1), &head, &plain(Key::Home), Direction::Ltr), Some(1));
+    assert_eq!(step_enabled(Some(1), &head, &plain(Key::Left), Direction::Ltr), Some(2));
+
+    // Every segment off: nothing to land on, and the key passes on.
+    let none = [false, false, false];
+    for key in [Key::Right, Key::Left, Key::Home, Key::End, Key::Enter] {
+        assert_eq!(step_enabled(Some(0), &none, &plain(key), Direction::Ltr), None);
+    }
+}
+
+#[test]
+fn out_of_range_segment_settings_change_nothing() {
+    let s = Segmented::new("s", &DENSITIES, Some(0)).segment_disabled(9, true).segment_help(9, "nowhere");
+    assert!(s.off.is_empty() && s.help.is_empty());
+    assert!(s.on(0));
+    let _ = s.build(paint(true));
+}
+
+#[test]
+fn an_off_segment_ignores_the_pointer_and_the_keys() {
+    let mut rt = window(|s| s.off = Some(1));
+    let off = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("seg-1")).expect("the segment is drawn");
+    assert!(!off.focusable, "an off segment leaves the Tab order");
+    assert!(off.layer_opacity < 0.6, "it steps back from the light: {}", off.layer_opacity);
+
+    rt.click("seg-1");
+    rt.frame(0.1);
+    assert_eq!(rt.state.selected, 0, "a click on an off segment picks nothing");
+
+    rt.key(plain(Key::Tab));
+    rt.frame(0.1);
+    rt.key(plain(Key::Right));
+    rt.frame(0.1);
+    assert_eq!(rt.state.selected, 2, "the arrow steps over the off segment");
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_eq!(focused, Some("seg-2".to_owned()), "focus never sits on an off segment");
+}
+
+#[test]
+fn a_disabled_control_keeps_its_value_but_answers_nothing() {
+    let mut rt = window(|s| s.disabled = true);
+    let group = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("seg")).expect("the group is drawn");
+    assert_eq!(group.role, "radiogroup");
+    for key in ["seg-0", "seg-1", "seg-2"] {
+        let seg = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("a segment is drawn");
+        assert!(!seg.focusable, "{key} is not reachable");
+    }
+    assert!(rect(&rt, "seg-pill")[2] > 0.0, "the value stays visible");
+
+    rt.click("seg-2");
+    rt.frame(0.1);
+    assert_eq!(rt.state.selected, 0, "a click picks nothing");
+    rt.key(plain(Key::Tab));
+    rt.frame(0.1);
+    let focused = rt.elements().into_iter().find(|e| e.focused).and_then(|e| e.key);
+    assert_ne!(focused, Some("seg-0".to_owned()), "Tab skips a disabled control");
+    rt.key(plain(Key::Right));
+    rt.frame(0.1);
+    assert_eq!(rt.state.selected, 0, "the arrow keys do nothing");
+}
+
+#[test]
+fn a_segments_help_is_read_as_its_description() {
+    let rt = window(|_| {});
+    let seg = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("seg-1")).expect("the segment is drawn");
+    assert_eq!(seg.help.as_deref(), Some("Kept for the fastest profile"), "a tooltip for a narrow column");
+    assert_eq!(seg.description.as_deref(), Some("Kept for the fastest profile"));
+    let plain = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("seg-0")).expect("the segment is drawn");
+    assert_eq!((plain.help.as_deref(), plain.description.as_deref()), (None, None));
 }
