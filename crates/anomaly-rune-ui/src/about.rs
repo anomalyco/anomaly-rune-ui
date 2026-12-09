@@ -23,16 +23,18 @@ pub enum Channel {
     #[default]
     Stable,
     Beta,
+    Dev,
     Nightly,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Self::Stable, Self::Beta, Self::Nightly];
+    pub const ALL: [Channel; 4] = [Self::Stable, Self::Beta, Self::Dev, Self::Nightly];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Stable => "Stable",
             Self::Beta => "Beta",
+            Self::Dev => "Dev",
             Self::Nightly => "Nightly",
         }
     }
@@ -42,7 +44,7 @@ impl Channel {
         match self {
             Self::Stable => Tone::Muted,
             Self::Beta => Tone::Accent,
-            Self::Nightly => Tone::Warning,
+            Self::Dev | Self::Nightly => Tone::Warning,
         }
     }
 }
@@ -53,8 +55,14 @@ pub enum UpdateStatus {
     #[default]
     UpToDate,
     Checking,
+    Downloading,
     Available {
         version: String,
+    },
+    /// The updater is off in this build (a dev run, or updates not configured yet), with the
+    /// words the app wants to say about it.
+    Disabled {
+        reason: String,
     },
     Failed {
         reason: String,
@@ -68,7 +76,9 @@ impl UpdateStatus {
         match self {
             Self::UpToDate => "status-up-to-date",
             Self::Checking => "status-checking",
+            Self::Downloading => "status-downloading",
             Self::Available { .. } => "status-ready",
+            Self::Disabled { .. } => "status-disabled",
             Self::Failed { .. } => "status-failed",
         }
     }
@@ -78,7 +88,10 @@ impl UpdateStatus {
         match self {
             Self::UpToDate => ("Up to date".to_owned(), Tone::Success),
             Self::Checking => ("Checking for updates…".to_owned(), Tone::Muted),
+            Self::Downloading => ("Downloading update…".to_owned(), Tone::Muted),
             Self::Available { version } => (format!("Version {version} is ready to install"), Tone::Accent),
+            // A disabled updater is quiet, never a failure: it says why in the app's own words.
+            Self::Disabled { reason } => (reason.clone(), Tone::Muted),
             Self::Failed { reason } => (reason.clone(), Tone::Danger),
         }
     }
@@ -89,7 +102,9 @@ impl UpdateStatus {
         match self {
             Self::UpToDate | Self::Failed { .. } => ("Check for Updates", false, true),
             Self::Checking => ("Check for Updates", false, false),
+            Self::Downloading => ("Downloading…", false, false),
             Self::Available { .. } => ("Install and Relaunch", true, true),
+            Self::Disabled { .. } => ("Disabled", false, false),
         }
     }
 }
@@ -170,9 +185,10 @@ pub fn app_mark(p: Paint, size: f32) -> El {
 /// check in progress dissolves one whole sentence into the next in place (a soft blur-replace,
 /// a plain fade under Reduce Motion) without moving the title, the row or anything below it.
 /// The slot is a polite live region, so the outcome is heard too.
-fn update_row(p: Paint, glyph: &'static Icon, update: &UpdateStatus, control: El) -> El {
+fn update_row(p: Paint, glyph: &'static Icon, update: &UpdateStatus, detail: Option<String>, control: El) -> El {
     let m = p.m;
-    let (line, tone) = update.line();
+    let (default_line, tone) = update.line();
+    let line = detail.unwrap_or(default_line);
     let title_key = "update-status-title";
     let title = text("Software update").key(title_key).font(p.row_title()).color(p.text());
     let swap = if p.reduced_motion { Transition::opacity() } else { blur_replace_from_start() };
@@ -255,6 +271,8 @@ pub struct AboutPane {
     mark: Option<El>,
     update_icon: Option<&'static Icon>,
     update: Option<UpdateStatus>,
+    update_detail: Option<String>,
+    update_action_label: Option<String>,
     on_update: Option<TxHandler>,
     update_rows: Vec<El>,
     version_copy: Option<El>,
@@ -275,6 +293,8 @@ impl AboutPane {
             mark: None,
             update_icon: None,
             update: None,
+            update_detail: None,
+            update_action_label: None,
             on_update: None,
             update_rows: Vec::new(),
             version_copy: None,
@@ -314,6 +334,20 @@ impl AboutPane {
 
     pub fn update(mut self, update: UpdateStatus) -> Self {
         self.update = Some(update);
+        self
+    }
+
+    /// Overrides the status line under "Software update" (e.g. "Up to date · Checked 3m ago"),
+    /// for an app whose updater knows more than the status enum does.
+    pub fn update_detail(mut self, detail: impl Into<String>) -> Self {
+        self.update_detail = Some(detail.into());
+        self
+    }
+
+    /// Overrides the update button's label (e.g. "Download", "Switch to dev", "Copy brew
+    /// Command") for an updater whose one action isn't install-and-relaunch.
+    pub fn update_action_label(mut self, label: impl Into<String>) -> Self {
+        self.update_action_label = Some(label.into());
         self
     }
 
@@ -420,7 +454,8 @@ impl AboutPane {
         }
         let mut section = SettingsSection::new("updates", "Updates");
         if let Some(update) = update {
-            let (label, primary, enabled) = update.action();
+            let (default_label, primary, enabled) = update.action();
+            let label = self.update_action_label.take().unwrap_or_else(|| default_label.to_owned());
             let tone = if primary { ButtonTone::Primary } else { ButtonTone::Neutral };
             let mut button = Button::new(label).tone(tone).key("update-action").disabled(!enabled);
             if enabled && let Some(check) = self.on_update.take() {
@@ -428,7 +463,8 @@ impl AboutPane {
             }
             let button = button.build(p);
             let glyph = self.update_icon.unwrap_or(&ANOMALY_MARK);
-            section = section.row(update_row(p, glyph, &update, button));
+            let detail = self.update_detail.take();
+            section = section.row(update_row(p, glyph, &update, detail, button));
         }
         Some(section.rows(std::mem::take(&mut self.update_rows)).build(p))
     }
@@ -468,3 +504,7 @@ impl AboutPane {
             .children(copyright)
     }
 }
+
+#[cfg(test)]
+#[path = "about_tests.rs"]
+mod tests;
