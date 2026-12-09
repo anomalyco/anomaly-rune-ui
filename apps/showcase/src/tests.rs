@@ -400,8 +400,7 @@ fn grant_all_ends_on_the_row_buttons_rail() {
     let (ghost, _) = rt.presented("permissions-accessory").expect("Grant all is drawn");
     // The first row's own button: Microphone starts granted, so it is Accessibility's Allow….
     let (action, _) = rt.presented("action-btn").expect("a row button");
-    let k = anomaly_rune_ui::Paint::new(true, rt.state.profile, 1.0).k;
-    let padding = k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(k)).get(rune_kit::ControlSize::Small).padding_x;
+    let padding = anomaly_rune_ui::ButtonSize::Small.padding_x();
     let label_end = ghost[0] + ghost[2] - padding;
     let rail = action[0] + action[2];
     assert!((label_end - rail).abs() < 0.5, "Grant all's label ends at {label_end}, the row buttons at {rail}");

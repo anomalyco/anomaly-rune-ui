@@ -1,26 +1,22 @@
 //! Modals: the three widths over either scrim. The content-inset scrim scopes the modal to the
 //! panel, so the sidebar beside it stays live.
 
-use anomaly_rune_ui::motion::tactile_press;
 use anomaly_rune_ui::{
-    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle, ScrimBounds, Segmented,
-    SettingsRow, SettingsSection, Toast, field_error, keycaps, page, surface,
+    Button, ButtonTone, KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle,
+    ScrimBounds, Segmented, SettingsRow, SettingsSection, Toast, Tone, field_error, keycaps, page, surface,
 };
 use rune::{Color, El, Shadow, TextEdit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
+use rune_kit::TextInput;
 use rune_theme_opencode::icons;
 
 use crate::state::{ModalKind, PRIMARY, Studio};
 
-/// A large row or footer button keyed `key`, sinking under the pointer.
-fn push(p: Paint, key: &str, button: Button) -> El {
-    tactile_press(button.control_size(ControlSize::Large).build(p.k).key(key.to_owned()), p)
-}
-
 pub fn render(s: &Studio, p: Paint) -> El {
     let open = |kind: ModalKind| {
-        let button = Button::new("Open").variant(ButtonVariant::Neutral).on_press(move |s: &mut Studio| s.open_modal(kind));
-        push(p, kind.trigger_key(), button)
+        Button::new("Open")
+            .key(kind.trigger_key())
+            .on_press(move |s: &mut Studio| s.open_modal(kind))
+            .build(p)
     };
     let presentations = SettingsSection::new("presentations", "Presentations")
         .row(
@@ -196,17 +192,20 @@ fn confirm(p: Paint) -> El {
         )
         .child(text("3 drafts kept").key("drafts").font(p.tabular(p.description())).color(p.faint()));
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
+        .icon(&icons::CIRCLE_EXCLAMATION, Tone::Danger)
         .description("Your other devices stay signed in.")
         .body(well(p, "account-well", p.m.radii.lg).child(account))
-        .button(push(p, "cancel", Button::new("Cancel").variant(ButtonVariant::Neutral).on_press(close)))
-        .button(push(
-            p,
-            "sign-out",
-            Button::new("Sign Out").variant(ButtonVariant::Danger).on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                s.modal = None;
-                s.toast(Toast::warning("Signed out").description("Drafts on this Mac are kept."), tx);
-            }),
-        ))
+        .button(Button::new("Cancel").key("cancel").on_press(close).build(p))
+        .button(
+            Button::new("Sign Out")
+                .tone(ButtonTone::Danger)
+                .key("sign-out")
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                    s.modal = None;
+                    s.toast(Toast::warning("Signed out").description("Drafts on this Mac are kept."), tx);
+                })
+                .build(p),
+        )
         .build(p)
 }
 
@@ -274,12 +273,14 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
     ModalPanel::new("form-modal", "Rename workspace", ModalWidth::Medium)
         .body(fields)
         .body(notify)
-        .button(push(p, "cancel", Button::new("Cancel").variant(ButtonVariant::Neutral).on_press(close)))
-        .button(push(
-            p,
-            "save",
-            Button::new("Save").variant(ButtonVariant::Contrast).on_press_tx(|s: &mut Studio, tx: &mut Tx| s.save_form(tx)),
-        ))
+        .button(Button::new("Cancel").key("cancel").on_press(close).build(p))
+        .button(
+            Button::new("Save")
+                .tone(ButtonTone::Primary)
+                .key("save")
+                .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.save_form(tx))
+                .build(p),
+        )
         .build(p)
 }
 
@@ -347,10 +348,17 @@ fn reference(p: Paint) -> El {
                 ("Permissions", &[PRIMARY, "4"]),
             ],
         ));
+    let hint = row()
+        .key("reference-hint")
+        .gap(6.0)
+        .center_y()
+        .child(surface::mini_caps(p, "hint-keys", &[PRIMARY, "K"], 18.0))
+        .child(text("for all commands").font(p.meta()).color(p.faint()));
     ModalPanel::new("reference-modal", "Keyboard shortcuts", ModalWidth::Wide)
         .close_button(close)
         .body(body)
-        .button(push(p, "done", Button::new("Done").variant(ButtonVariant::Contrast).on_press(close)))
+        .footer_lead(hint)
+        .button(Button::new("Done").tone(ButtonTone::Primary).key("done").on_press(close).build(p))
         .build(p)
 }
 

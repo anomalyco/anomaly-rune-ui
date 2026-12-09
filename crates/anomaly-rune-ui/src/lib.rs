@@ -23,6 +23,7 @@
 #![forbid(unsafe_code)]
 
 pub mod about;
+pub mod button;
 pub mod callout;
 pub mod color;
 pub mod confirm_button;
@@ -51,6 +52,9 @@ pub use about::AboutPane;
 pub use about::Channel;
 pub use about::UpdateStatus;
 pub use about::app_mark;
+pub use button::Button;
+pub use button::ButtonSize;
+pub use button::ButtonTone;
 pub use callout::Callout;
 pub use color::Cvd;
 pub use color::StatusPalette;

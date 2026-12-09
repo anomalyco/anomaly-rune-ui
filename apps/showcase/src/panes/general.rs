@@ -1,13 +1,11 @@
 //! General: the app's launch and language, sync (with its timing and conflict rules behind one
 //! disclosure, and a copy-path button), the update channel, and privacy.
 
-use anomaly_rune_ui::motion::tactile_press;
 use anomaly_rune_ui::{
-    Channel, CopyButton, Paint, Picker, PickerOption, Segmented, SettingsDisclosure, SettingsRow, SettingsSection,
-    Toast, Tone, page,
+    Button, Channel, CopyButton, Paint, Picker, PickerOption, Segmented, SettingsDisclosure, SettingsRow,
+    SettingsSection, Toast, Tone, page,
 };
 use rune::{El, Tx};
-use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
 use crate::state::{CONFLICT_POLICIES, LANGUAGE_IDS, LANGUAGES, SYNC_INTERVALS, Studio};
@@ -90,12 +88,9 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
             .copied_label("Copied path")
             .build(p);
     let change = Button::new("Change…")
-        .variant(ButtonVariant::Neutral)
-        .control_size(ControlSize::Large)
+        .key("change")
         .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Would choose a folder"), tx))
-        .build(p.k)
-        .key("change");
-    let change = tactile_press(change, p);
+        .build(p);
 
     let interval = Segmented::new("sync-interval-control", &SYNC_INTERVALS, Some(g.sync_interval))
         .label("Frequency")

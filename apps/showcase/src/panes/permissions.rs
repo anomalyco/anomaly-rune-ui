@@ -1,10 +1,10 @@
 //! Permissions: what Anomaly Studio needs from macOS, each with its state and the one thing to
 //! do about it, backed by Undo-capable Sonner toasts.
 
-use anomaly_rune_ui::motion::tactile_press;
-use anomaly_rune_ui::{Callout, Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page};
+use anomaly_rune_ui::{
+    Button, ButtonSize, ButtonTone, Callout, Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page,
+};
 use rune::{El, Tx};
-use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize};
 
 use crate::state::{Studio, permissions};
 
@@ -21,13 +21,13 @@ pub fn render(s: &Studio, p: Paint) -> El {
             s.toast(Toast::success("All permissions granted").action("undo-permissions", "Undo"), tx);
         })
     }
-    .variant(ButtonVariant::GhostMuted)
-    .control_size(ControlSize::Small)
-    .build(p.k)
-    .key("permissions-accessory");
+    .tone(ButtonTone::GhostMuted)
+    .size(ButtonSize::Small)
+    .key("permissions-accessory")
+    .build(p);
     // A ghost button's label sits its padding in from its edge: bleed it out so the label ends
     // on the rail the row buttons end on, and only the hover fill reaches past it.
-    let accessory = tactile_press(button, p).mr(-ghost_padding(p));
+    let accessory = button.mr(-ButtonSize::Small.padding_x());
 
     let mut checklist = PermissionChecklist::new("system", "System access").accessory(accessory);
     let mut pending = Vec::new();
@@ -51,11 +51,6 @@ pub fn render(s: &Studio, p: Paint) -> El {
             .build(p)
     });
     page(p, "permissions", std::iter::once(checklist.build(p)).chain(note))
-}
-
-/// A small button's padding beside its label.
-fn ghost_padding(p: Paint) -> f32 {
-    p.k.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(p.k)).get(ControlSize::Small).padding_x
 }
 
 /// "Accessibility and Screen Recording take effect after Anomaly Studio relaunches."

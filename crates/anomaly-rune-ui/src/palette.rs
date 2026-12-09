@@ -507,18 +507,15 @@ pub fn highlight(title: &str, indices: &[usize], color: Color) -> Vec<Span> {
 pub fn palette_trigger(p: Paint, key: &str, label: &str, keys: &[&str]) -> El {
     let k = p.k;
     let c = &k.c;
-    let mut pill = row()
+    let pill = row()
         .key(key.to_owned())
         .role("button")
         .label(label.to_owned())
         .h(p.m.row_h_compact)
         .pl(p.m.sidebar_px)
-        .pr(4.0)
+        .pr(5.0)
         .gap(8.0)
         .center_y()
-        .radius(p.m.radii.md)
-        .continuous_corners()
-        .fill(c.bg_base)
         .focusable(true)
         // A click opens the palette, which takes focus itself; no ring flashes on the pill.
         .keyboard_focus_only()
@@ -533,11 +530,8 @@ pub fn palette_trigger(p: Paint, key: &str, label: &str, keys: &[&str]) -> El {
                 .truncate()
                 .a11y_hidden(),
         )
-        .child(rune_kit::Keybind::new(keys).build(k).key("keys").a11y_hidden());
-    for shadow in k.shadow_layers(&k.elevation.button_neutral) {
-        pill = pill.box_shadow(shadow);
-    }
-    k.interactive(pill)
+        .child(surface::mini_caps(p, "keys", keys, 18.0));
+    k.interactive(surface::control_field(pill, p, p.m.radii.md, false))
 }
 
 #[cfg(test)]
