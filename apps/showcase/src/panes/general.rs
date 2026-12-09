@@ -157,6 +157,7 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
             .description(match g.channel {
                 Channel::Stable => "Tested releases, about once a month.",
                 Channel::Beta => "New features a week or two early.",
+                Channel::Dev => "Latest builds from dev, applied while idle.",
                 Channel::Nightly => "Every merge, rough edges included.",
             })
             .control(channel)

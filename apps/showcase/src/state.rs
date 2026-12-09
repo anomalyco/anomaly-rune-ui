@@ -499,7 +499,7 @@ impl Studio {
                 let copy = format!("Installed {}", self.about.version);
                 self.toast(Toast::success(copy).description("You're up to date."), tx);
             }
-            UpdateStatus::Checking => {}
+            UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Disabled { .. } => {}
             UpdateStatus::UpToDate | UpdateStatus::Failed { .. } => {
                 let until = tx.clock() + CHECK_SECS;
                 self.about.update = UpdateStatus::Checking;
