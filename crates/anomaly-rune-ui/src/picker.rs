@@ -206,7 +206,7 @@ impl<'a, S: 'static> Picker<'a, S> {
         let mut visual = row()
             .key(self.trigger_key())
             .h(if field { m.row_h_compact + 4.0 } else { m.row_h_compact })
-            .pl(10.0)
+            .pl(if field { 8.0 } else { 10.0 })
             .pr(if field { 8.0 } else { 6.0 })
             .gap(6.0)
             .center_y()
