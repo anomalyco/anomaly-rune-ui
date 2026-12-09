@@ -1,15 +1,18 @@
-//! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours,
-//! buttons, callouts, and interactive Sonner toast + copy micro-interaction triggers.
+//! Appearance: surfaces and elevation, borders and radii, the type ramp, status colours, every
+//! button and live control, and the toasts, copy morph and callouts that answer an action.
 
 use anomaly_rune_ui::surface::{self, SurfaceLevel};
 use anomaly_rune_ui::{Callout, CopyButton, Paint, SettingsRow, SettingsSection, Toast, Tone, page};
 use rune::{Color, El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, ControlSize};
+use rune_kit::{Badge, BadgeVariant, Button, ButtonVariant, Checkbox, ControlSize, SegmentedControl, Slider};
 
-use crate::state::Studio;
+use crate::state::{SCALE_RANGE, SEGMENTS, Studio};
+
+/// A labelled copy button's inset after its label.
+const COPY_LABEL_TRAIL: f32 = 8.0;
 
 pub fn render(s: &Studio, p: Paint) -> El {
-    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), actions(s, p)])
+    page(p, "appearance", [surfaces(p), borders(p), typography(p), status(p), controls(s, p), feedback(s, p)])
 }
 
 /// One elevation step: a step chip top right, its name and token bottom left.
@@ -76,7 +79,6 @@ fn borders(p: Paint) -> El {
             .grow(1.0)
             .w(0.0)
             .gap(8.0)
-            .items_center()
             .child(
                 el().key("swatch")
                     .w_full()
@@ -89,9 +91,9 @@ fn borders(p: Paint) -> El {
             .child(
                 row()
                     .key("label")
-                    .gap(4.0)
+                    .gap(6.0)
                     .center_y()
-                    .child(text(name.to_owned()).font(p.tag()).color(p.text()))
+                    .child(text(name.to_owned()).font(p.mono()).color(p.muted()))
                     .child(text(format!("{value}")).font(p.tabular(p.meta())).color(p.faint())),
             )
     };
@@ -195,7 +197,9 @@ fn status(p: Paint) -> El {
         .build(p)
 }
 
-fn actions(s: &Studio, p: Paint) -> El {
+/// Every push button side by side, then the live controls on the same right rail.
+fn controls(s: &Studio, p: Paint) -> El {
+    let c = &s.controls;
     let button = |key: &str, label: &str, variant: ButtonVariant, disabled: bool| {
         Button::new(label)
             .variant(variant)
@@ -208,7 +212,7 @@ fn actions(s: &Studio, p: Paint) -> El {
         .key("buttons")
         .w_full()
         .px(p.m.row_px)
-        .py(14.0)
+        .py(p.m.row_py + 6.0)
         .gap(8.0)
         .center_y()
         .flex_wrap()
@@ -218,46 +222,82 @@ fn actions(s: &Studio, p: Paint) -> El {
         .child(button("button-danger", "Delete", ButtonVariant::Danger, false))
         .child(button("button-disabled", "Disabled", ButtonVariant::Neutral, true));
 
+    let segmented = SegmentedControl::new(&SEGMENTS, Some(c.segment))
+        .label("Segmented control")
+        .fit()
+        .on_pick(|s: &mut Studio, index, _: &mut Tx| s.controls.segment = index)
+        .build(p.k)
+        .key("control-segmented");
+    let percent = format!("{:.0}%", c.scale);
+    let slider = row()
+        .key("control-slider")
+        .gap(10.0)
+        .center_y()
+        // A fixed, right-aligned slot: the slider holds still as the number changes width.
+        .child(
+            row()
+                .key("value")
+                .w(36.0)
+                .justify_end()
+                .child(text(percent.clone()).font(p.tabular(p.meta())).color(p.muted()))
+                .a11y_hidden(),
+        )
+        .child(
+            Slider::new("scale-slider", c.scale)
+                .range(SCALE_RANGE)
+                .step(5.0)
+                .label("Slider")
+                .hide_label()
+                .value_text(percent)
+                .width(160.0)
+                .on_change(|s: &mut Studio, value, _| s.controls.scale = value)
+                .build(p.k),
+        );
+    // Unlabelled, so the box itself ends on the rail (a hidden label still leaves its gap); the
+    // row's title names it.
+    let checkbox = Checkbox::new(c.checked)
+        .on_toggle(|s: &mut Studio| s.controls.checked = !s.controls.checked)
+        .build(p.k)
+        .label("Checkbox")
+        .key("control-checkbox");
+
+    SettingsSection::new("controls", "Controls")
+        .row(buttons)
+        .row(
+            SettingsRow::new("control-switch", "Switch")
+                .switch(c.switch, |s: &mut Studio, on| s.controls.switch = on)
+                .build(p),
+        )
+        .row(SettingsRow::new("segmented-row", "Segmented control").control(segmented).build(p))
+        .row(SettingsRow::new("slider-row", "Slider").control(slider).build(p))
+        .row(SettingsRow::new("checkbox-row", "Checkbox").control(checkbox).build(p))
+        .build(p)
+}
+
+/// Toasts, the copy morph and the four callouts: everything that answers an action.
+fn feedback(s: &Studio, p: Paint) -> El {
+    let trigger = |key: &str, label: &str, toast: fn() -> Toast| {
+        Button::new(label)
+            .variant(ButtonVariant::Neutral)
+            .control_size(ControlSize::Small)
+            .on_press_tx(move |s: &mut Studio, tx: &mut Tx| s.toast(toast(), tx))
+            .build(p.k)
+            .key(key.to_owned())
+    };
     let toast_triggers = row()
         .key("toast-triggers")
         .gap(8.0)
         .center_y()
         .flex_wrap()
-        .child(
-            Button::new("Success")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                    s.toast(
-                        Toast::success("Workspace synced")
-                            .key("demo-sync")
-                            .description("Click again to pulse in place."),
-                        tx,
-                    );
-                })
-                .build(p.k)
-                .key("toast-success"),
-        )
-        .child(
-            Button::new("Warning")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                    s.toast(Toast::warning("Offline mode").description("Edits queue locally."), tx);
-                })
-                .build(p.k)
-                .key("toast-warning"),
-        )
-        .child(
-            Button::new("Danger")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Small)
-                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                    s.toast(Toast::danger("Upload failed").description("Check your connection."), tx);
-                })
-                .build(p.k)
-                .key("toast-danger"),
-        );
+        .child(trigger("toast-success", "Success", || {
+            Toast::success("Workspace synced").key("demo-sync").description("Click again to pulse in place.")
+        }))
+        .child(trigger("toast-warning", "Warning", || {
+            Toast::warning("Offline mode").description("Edits queue locally.")
+        }))
+        .child(trigger("toast-danger", "Danger", || {
+            Toast::danger("Upload failed").description("Check your connection.")
+        }));
 
     let copy_token = CopyButton::new(
         "copy-token",
@@ -268,7 +308,9 @@ fn actions(s: &Studio, p: Paint) -> El {
     .label("Copy token")
     .copied_label("Copied")
     .show_label(true)
-    .build(p);
+    .build(p)
+    // Its label ends on the rail; only the hover fill reaches past it.
+    .mr(-COPY_LABEL_TRAIL);
 
     let callouts = col()
         .key("callouts")
@@ -290,17 +332,16 @@ fn actions(s: &Studio, p: Paint) -> El {
                 .build(p),
         );
 
-    SettingsSection::new("actions", "Buttons, toasts and callouts")
-        .row(buttons)
+    SettingsSection::new("feedback", "Toasts and callouts")
         .row(
-            SettingsRow::new("toasts-row", "Sonner toast stack")
-                .description("Hover the stack to expand and pause timers.")
+            SettingsRow::new("toasts-row", "Toasts")
+                .description("Hover the stack to spread it and pause timers.")
                 .control(toast_triggers)
                 .build(p),
         )
         .row(
-            SettingsRow::new("copy-row", "Copy micro-interaction")
-                .description("1.2s spring morph to a success checkmark.")
+            SettingsRow::new("copy-row", "Copy button")
+                .description("Turns into a checkmark, then back.")
                 .control(copy_token)
                 .build(p),
         )

@@ -169,7 +169,7 @@ fn confirm(p: Paint) -> El {
         )
         .child(text("3 drafts kept").key("drafts").font(p.tabular(p.description())).color(p.faint()));
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
-        .description("Your other devices stay signed in. Drafts stay on this Mac.")
+        .description("Your other devices stay signed in.")
         .body(well(p, "account-well", p.m.radii.lg).child(account))
         .button(
             Button::new("Cancel")

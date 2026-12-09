@@ -70,6 +70,42 @@ fn spec() -> AppSpec<Studio> {
                 s.dark = Some(false);
             }),
             ("permissions", |s| s.go(Pane::Permissions)),
+            ("permissions-light", |s| {
+                s.go(Pane::Permissions);
+                s.dark = Some(false);
+            }),
+            ("shortcuts-light", |s| {
+                s.go(Pane::Shortcuts);
+                s.dark = Some(false);
+            }),
+            ("about-light", |s| {
+                s.go(Pane::About);
+                s.dark = Some(false);
+            }),
+            ("modals-light", |s| {
+                s.go(Pane::Modals);
+                s.dark = Some(false);
+            }),
+            ("palette-light", |s| {
+                s.dark = Some(false);
+                s.palette.open();
+            }),
+            ("confirm-light", |s| {
+                s.dark = Some(false);
+                s.open_modal(ModalKind::Confirm);
+            }),
+            ("form-light", |s| {
+                s.dark = Some(false);
+                s.open_modal(ModalKind::Form);
+            }),
+            ("reference-light", |s| {
+                s.dark = Some(false);
+                s.open_modal(ModalKind::Reference);
+            }),
+            ("toasts-light", |s| {
+                s.dark = Some(false);
+                s.seed_sample_toasts();
+            }),
             ("modals", |s| s.go(Pane::Modals)),
             ("about", |s| s.go(Pane::About)),
             ("palette", |s| s.palette.open()),

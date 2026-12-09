@@ -39,7 +39,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             |s: &mut Studio| &mut s.palette,
             commands::run,
         )
-        .placeholder("Jump to a pane, drill into density, open a modal…")
+        .placeholder("Jump to a pane or run a command…")
         .focus_return("quick-jump")
         .mount(p, &mut layer);
     }

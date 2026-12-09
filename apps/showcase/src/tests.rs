@@ -377,3 +377,32 @@ fn the_form_modal_picker_closes_on_escape_without_closing_the_modal() {
     assert!(!rt.state.form.visibility_picker.is_open());
     assert_eq!(rt.state.modal, Some(ModalKind::Form), "Escape closed only the picker");
 }
+#[test]
+fn appearance_controls_change_state_live() {
+    let mut rt = runtime_sized((860.0, 2400.0));
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.1);
+    for key in ["button-contrast", "button-disabled", "control-switch", "control-segmented", "scale-slider", "control-checkbox"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    let before = rt.state.controls.clone();
+    rt.click("control-switch");
+    assert_ne!(rt.state.controls.switch, before.switch, "the switch row flips");
+    rt.click("control-checkbox");
+    assert_ne!(rt.state.controls.checked, before.checked, "the checkbox flips");
+}
+
+#[test]
+fn grant_all_ends_on_the_row_buttons_rail() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::Permissions));
+    rt.frame(0.1);
+    let (ghost, _) = rt.presented("permissions-accessory").expect("Grant all is drawn");
+    // The first row's own button: Microphone starts granted, so it is Accessibility's Allow….
+    let (action, _) = rt.presented("action").expect("a row button");
+    let k = anomaly_rune_ui::Paint::new(true, rt.state.profile, 1.0).k;
+    let padding = k.metrics.button.unwrap_or_else(|| rune_kit::ButtonMetrics::kit(k)).get(rune_kit::ControlSize::Small).padding_x;
+    let label_end = ghost[0] + ghost[2] - padding;
+    let rail = action[0] + action[2];
+    assert!((label_end - rail).abs() < 0.5, "Grant all's label ends at {label_end}, the row buttons at {rail}");
+}

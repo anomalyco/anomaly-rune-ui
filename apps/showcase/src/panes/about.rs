@@ -10,7 +10,7 @@ use crate::state::Studio;
 pub fn render(s: &Studio, p: Paint) -> El {
     let whats_new =
         SettingsDisclosure::new("whats-new", format!("What's new in {}", s.about.version), s.about.release_notes_open)
-            .icon(&icons::OUTLINE_LIST_CHANGELOG)
+            .icon(&icons::BULLET_LIST)
             .summary("3 highlights")
             .on_toggle(|s: &mut Studio| s.about.release_notes_open = !s.about.release_notes_open)
             .row(

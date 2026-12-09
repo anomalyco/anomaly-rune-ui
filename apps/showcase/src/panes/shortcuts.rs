@@ -67,7 +67,7 @@ pub fn render(s: &Studio, p: Paint) -> El {
         .reset_to_spec(VAULT)
         .on_change(|_, _, _| Ok(()))
         .build(p);
-    let field = SettingsSection::new("field", "Field layout").row(
+    let field = SettingsSection::new("field", "Vault").row(
         SettingsRow::new("vault", "Open vault")
             .icon(&rune_theme_opencode::icons::LOCK)
             .highlighted(hi("vault"))

@@ -216,6 +216,25 @@ impl Default for About {
     }
 }
 
+/// The Appearance pane's live control samples.
+#[derive(Clone, Debug)]
+pub struct Controls {
+    pub switch: bool,
+    pub segment: usize,
+    /// Interface scale, in percent.
+    pub scale: f32,
+    pub checked: bool,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self { switch: true, segment: 1, scale: 100.0, checked: true }
+    }
+}
+
+pub const SEGMENTS: [&str; 3] = ["Compact", "Regular", "Roomy"];
+pub const SCALE_RANGE: std::ops::RangeInclusive<f32> = 80.0..=140.0;
+
 /// How long the fake update check takes.
 pub const CHECK_SECS: f64 = 1.6;
 
@@ -319,6 +338,7 @@ pub struct Studio {
     pub scrim: ScrimBounds,
     pub form: Form,
     pub about: About,
+    pub controls: Controls,
     pub copy_path: CopyButtonState,
     pub copy_version: CopyButtonState,
     pub copy_demo: CopyButtonState,
@@ -354,6 +374,7 @@ impl Default for Studio {
                 notify: true,
             },
             about: About::default(),
+            controls: Controls::default(),
             copy_path: CopyButtonState::new(),
             copy_version: CopyButtonState::new(),
             copy_demo: CopyButtonState::new(),

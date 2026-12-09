@@ -3,7 +3,7 @@
 
 use anomaly_rune_ui::{Callout, Paint, PermissionChecklist, PermissionRow, PermissionStatus, Toast, page};
 use rune::{El, Tx};
-use rune_kit::{Button, ButtonVariant, ControlSize};
+use rune_kit::{Button, ButtonMetrics, ButtonVariant, ControlSize};
 
 use crate::state::{Studio, permissions};
 
@@ -23,7 +23,10 @@ pub fn render(s: &Studio, p: Paint) -> El {
     .variant(ButtonVariant::GhostMuted)
     .control_size(ControlSize::Small)
     .build(p.k)
-    .key("permissions-accessory");
+    .key("permissions-accessory")
+    // A ghost button's label sits its padding in from its edge: bleed it out so the label ends
+    // on the rail the row buttons end on, and only the hover fill reaches past it.
+    .mr(-ghost_padding(p));
 
     let mut checklist = PermissionChecklist::new("system", "System access").accessory(accessory);
     let mut pending = Vec::new();
@@ -47,6 +50,11 @@ pub fn render(s: &Studio, p: Paint) -> El {
             .build(p)
     });
     page(p, "permissions", std::iter::once(checklist.build(p)).chain(note))
+}
+
+/// A small button's padding beside its label.
+fn ghost_padding(p: Paint) -> f32 {
+    p.k.metrics.button.unwrap_or_else(|| ButtonMetrics::kit(p.k)).get(ControlSize::Small).padding_x
 }
 
 /// "Accessibility and Screen Recording take effect after Anomaly Studio relaunches."
