@@ -516,6 +516,7 @@ impl Studio {
         {
             self.about.check_until = None;
             self.about.update = UpdateStatus::Available { version: next_version(&self.about.version) };
+            tx.animated();
             changed = true;
         }
         changed |= self.toasts.tick(now, tx);
