@@ -494,6 +494,8 @@ pub fn palette_trigger(p: Paint, key: &str, label: &str, keys: &[&str]) -> El {
         .continuous_corners()
         .fill(c.bg_base)
         .focusable(true)
+        // A click opens the palette, which takes focus itself; no ring flashes on the pill.
+        .keyboard_focus_only()
         .focus_ring(2.0, 0.0, c.border_focus)
         .child(icon(k.glyph.search, 14.0).key("icon").color(c.icon_muted).a11y_hidden())
         .child(

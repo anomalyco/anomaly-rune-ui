@@ -346,7 +346,7 @@ impl<S: 'static> SettingsSearch<S> {
         // The quick-jump button: the keys themselves, as quiet miniature caps, with a hover wash
         // two points out from them that rounds concentric with the caps.
         let quick = self.quick_jump.map(|(keys, open)| {
-            k.interactive_with(
+            let pill = k.interactive_with(
                 row()
                     .key("quick-jump")
                     .role("button")
@@ -358,12 +358,15 @@ impl<S: 'static> SettingsSearch<S> {
                     .radius(CAP_RADIUS + 2.0)
                     .continuous_corners()
                     .focusable(true)
+                    // A click opens the palette, which takes focus itself; no ring flashes here.
+                    .keyboard_focus_only()
                     .focus_ring(2.0, 0.0, c.border_focus)
                     .on_press(open)
                     .child(surface::mini_caps(p, "keys", &keys, CAP_H)),
                 surface::tint(p, 0.06, 0.04),
                 surface::tint(p, 0.1, 0.07),
-            )
+            );
+            if p.reduced_motion { pill } else { pill.press_scale(0.97) }
         });
         // The field's height leaves the caps' wash the same clearance top, bottom and end.
         let bar_h = p.m.row_h_compact + 2.0;

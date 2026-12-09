@@ -11,6 +11,10 @@
 //!   along the top edge, the way machined glass catches a ceiling light.
 //! - **Shadows that grow with height**: a tight contact line for every level, then a key and an
 //!   ambient fall as a surface rises toward the pointer.
+//! - **Frosted glass for what floats** ([`SurfaceLevel::Floating`] and [`SurfaceLevel::Overlay`]):
+//!   the window behind is blurred ([`El::backdrop_blur`]) under a dense, nearly opaque tint, so
+//!   the colour of what sits underneath breathes through while the words on the glass keep their
+//!   full contrast. Under Reduce Transparency Rune skips the blur and the tint alone carries it.
 //!
 //! ```ignore
 //! let card = surface::apply(col().key("card"), p, SurfaceLevel::Card, p.m.radii.lg);
@@ -18,7 +22,7 @@
 
 use rune::{Color, El, Shadow, TextStyle, row, text};
 
-use crate::color::mix_srgb;
+use crate::color::{mix_srgb, srgb};
 use crate::theme::Paint;
 
 /// How high a surface sits above the window. Each step up brightens its rim, lifts its fill (in
@@ -39,14 +43,27 @@ pub enum SurfaceLevel {
 impl SurfaceLevel {
     pub const ALL: [SurfaceLevel; 4] = [Self::Panel, Self::Card, Self::Floating, Self::Overlay];
 
-    /// The level's own ground: the page's surface for the panel and cards; in dark, a raised
-    /// tone for floating and overlay surfaces so they read as nearer. In light every surface is
-    /// paper and only its rim and shadow say how high it sits.
+    /// The level's own ground: the page's surface for the panel and cards. Floating and
+    /// overlay surfaces are frosted glass: a dense translucent tint over the blurred window
+    /// ([`Self::backdrop_blur`]), a raised grey in dark and paper in light, denser for an
+    /// overlay that holds a whole task (a modal, the palette) than for a list near the pointer.
     pub fn fill(self, p: Paint) -> Color {
-        let c = &p.k.c;
+        match (self, p.dark()) {
+            (Self::Floating, true) => srgb(0x24_24_24).alpha(GLASS_FLOATING.0),
+            (Self::Overlay, true) => srgb(0x22_22_22).alpha(GLASS_OVERLAY.0),
+            (Self::Floating, false) => Color::WHITE.alpha(GLASS_FLOATING.1),
+            (Self::Overlay, false) => Color::WHITE.alpha(GLASS_OVERLAY.1),
+            (Self::Panel | Self::Card, _) => p.k.c.bg_base,
+        }
+    }
+
+    /// How far the window behind is blurred, in points (CSS `backdrop-filter: blur()`): only
+    /// the glass levels blur; the page and its cards are opaque.
+    pub fn backdrop_blur(self) -> Option<f32> {
         match self {
-            Self::Floating | Self::Overlay if p.dark() => c.layer_01,
-            _ => c.bg_base,
+            Self::Floating => Some(24.0),
+            Self::Overlay => Some(28.0),
+            Self::Panel | Self::Card => None,
         }
     }
 
@@ -104,6 +121,22 @@ impl SurfaceLevel {
 /// The rim's width: half a point, a single device pixel on a Retina display.
 pub const RIM: f32 = 0.5;
 
+/// The glass tint's opacity as `(dark, light)`: dense enough that the blurred window reads as a
+/// soft wash of colour, never as shapes competing with the words on top.
+pub const GLASS_FLOATING: (f32, f32) = (0.86, 0.88);
+pub const GLASS_OVERLAY: (f32, f32) = (0.90, 0.92);
+
+/// Where a pane header's hairline fades in as the body scrolls under it, in points of scroll:
+/// invisible at rest, whole once a row has slipped under the header.
+pub const SCROLL_RULE: (f32, f32) = (2.0, 18.0);
+
+/// The opacity of a header's hairline with its body scrolled `scroll_y` points: 0 at rest,
+/// rising linearly across [`SCROLL_RULE`] to 1.
+pub fn scroll_rule_opacity(scroll_y: f32) -> f32 {
+    let (from, to) = SCROLL_RULE;
+    if scroll_y.is_finite() { ((scroll_y - from) / (to - from)).clamp(0.0, 1.0) } else { 0.0 }
+}
+
 /// Lights `el` as a `level` surface with its own fill and `radius`, drawn continuous.
 pub fn apply(el: El, p: Paint, level: SurfaceLevel, radius: f32) -> El {
     apply_fill(el, p, level, radius, level.fill(p))
@@ -113,7 +146,9 @@ pub fn apply(el: El, p: Paint, level: SurfaceLevel, radius: f32) -> El {
 pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Color) -> El {
     let (top, bottom) = level.rim(p);
     let mut el = el.fill(fill).radius(radius).continuous_corners().border_gradient(RIM, top, bottom);
-    for &(y, blur, alpha) in level.drops(p) {
+    if let Some(sigma) = level.backdrop_blur() {
+        el = el.backdrop_blur(sigma);
+    }    for &(y, blur, alpha) in level.drops(p) {
         el = el.box_shadow(Shadow { y, blur, color: Color::BLACK.alpha(alpha), ..Shadow::default() });
     }
     match level.catch_light(p) {

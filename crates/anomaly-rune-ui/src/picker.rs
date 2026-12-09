@@ -219,9 +219,11 @@ impl<'a, S: 'static> Picker<'a, S> {
                 Some(w) => visual.w(w),
                 None => visual.w_full(),
             };
-            // The same mold as every field: lit a step while its list is open.
-            surface::control_field(sized.child(el().key("spacer").grow(1.0).min_w(0.0)), p, m.radii.md, open)
-                .focus_ring(2.0, 1.0, c.border_focus)
+            // The same mold as every field: lit a step while its list is open, and a discrete
+            // button that gives under the finger.
+            let mold = surface::control_field(sized.child(el().key("spacer").grow(1.0).min_w(0.0)), p, m.radii.md, open)
+                .focus_ring(2.0, 1.0, c.border_focus);
+            if p.reduced_motion { mold } else { mold.press_scale(0.97) }
         } else {
             let pill = visual.radius(m.radii.sm).continuous_corners().focus_ring(2.0, 2.0, c.border_focus);
             if open { pill.fill(c.hover) } else { pill }
@@ -239,6 +241,8 @@ impl<'a, S: 'static> Picker<'a, S> {
             .expanded(open)
             .has_popup(HasPopup::Listbox)
             .focusable(true)
+            // A click opens the list without a ring flashing on the trigger; Tab still lands.
+            .keyboard_focus_only()
             .on_press_tx(move |s: &mut S, _: &mut Tx| access(s).toggle(&toggle_options, toggle_current.as_deref()))
             .on_key(move |s: &mut S, ev: &KeyEvent, _: &mut Tx| {
                 let state = key_access(s);

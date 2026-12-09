@@ -139,6 +139,8 @@ impl<'a, S: 'static> ActionMenu<'a, S> {
             .has_popup(HasPopup::Menu)
             .expanded(open)
             .focusable(true)
+            // A click opens the menu without a ring flashing on the button; Tab still lands.
+            .keyboard_focus_only()
             .on_press_tx(move |s: &mut S, _: &mut Tx| access(s).toggle(&entries))
             .on_key(move |s: &mut S, ev: &KeyEvent, _: &mut Tx| {
                 let state = key_access(s);

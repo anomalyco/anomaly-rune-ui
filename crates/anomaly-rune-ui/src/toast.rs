@@ -422,6 +422,7 @@ fn build_card<S: 'static>(
             .hover(tint(k, 0.14, 0.09))
             .box_shadow(inner_rim(k, 0.06, 0.08))
             .focusable(true)
+            .keyboard_focus_only()
             .focus_ring(2.0, 1.0, k.c.border_focus)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| {
                 if let Some(ref cb) = handler {
@@ -447,6 +448,7 @@ fn build_card<S: 'static>(
             .continuous_corners()
             .hover(tint(k, 0.08, 0.06))
             .focusable(true)
+            .keyboard_focus_only()
             .focus_ring(2.0, 0.0, k.c.border_focus)
             .on_press_tx(move |s: &mut S, tx: &mut Tx| acc(s).dismiss(Some(id), tx))
             .child(icon(k.glyph.close, CLOSE_GLYPH).color(k.c.icon_faint).a11y_hidden())
@@ -501,20 +503,21 @@ fn radius(p: Paint) -> f32 {
     p.m.radii.xl
 }
 
-/// The deck's grounds, front to back: the overlay's own fill in front, then steps toward the
-/// window the cards sit over, so the stack recedes rather than muddies.
+/// The deck's grounds, front to back: the overlay's frosted glass in front, then shells of the
+/// same glass whose tint steps toward the window the cards sit over, so the stack recedes like
+/// panes resting on one another rather than muddying into grey.
 fn deck_fill(p: Paint, depth: usize) -> Color {
     let c = &p.k.c;
     let front = SurfaceLevel::Overlay.fill(p);
-    match (depth, p.dark()) {
-        (0, _) => front,
+    let tone = match (depth, p.dark()) {
+        (0, _) => return front,
         (1, false) => c.layer_01,
         (_, false) => c.layer_02,
         (1, true) => front.mix(c.bg_base, 0.4),
         (_, true) => front.mix(c.bg_base, 0.7),
-    }
+    };
+    tone.alpha(front.a)
 }
-
 /// A translucent neutral: white at `dark` in dark mode, black at `light` in light mode.
 fn tint(k: &Kit, dark: f32, light: f32) -> Color {
     if k.dark { k.light(dark) } else { k.dark_a(light) }

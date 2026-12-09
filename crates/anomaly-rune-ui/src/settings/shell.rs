@@ -1,17 +1,27 @@
 //! The settings window shell: a resizable, collapsible sidebar (`>= 800` pt) or a compact top
 //! navigation bar (`< 800` pt) beside or above a raised content panel with a header and a
 //! fading scroll body.
+//!
+//! At rest the header and the body are one sheet. Once the body scrolls, a hairline fades in
+//! along the header's foot and the rows dissolve just under it, so the header reads as a pane of
+//! its own over the moving page; scrolled back to the top, both are gone again. The body's
+//! overlay scroll bar shows only while it scrolls or the pointer comes to its edge. All of it
+//! rides the scroll through live values, so scrolling never rebuilds the view.
 
 use std::rc::Rc;
 
-use rune::{Anim, Current, El, Icon, ScrollSpec, Spring, Transition, Tx, TxHandler, col, el, icon, row, text};
+use rune::{
+    Anim, Current, El, Icon, Live, ScrollFade, ScrollPos, ScrollSpec, Spring, Transition, Tx, TxHandler, col, el,
+    icon, row, text,
+};
 
 use super::sidebar::{self, Access, EDGE, FADE_FLOOR, SIDEBAR_SPRING, SidebarState, TRAFFIC_LIGHTS_END};
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{HEADER_H, PANEL_INSET, PANEL_RADIUS, Paint};
 
-/// How far a pane body's content dissolves under the header (top) and at the panel's foot.
-const SCROLL_FADE: (f32, f32) = (18.0, 28.0);
+/// How far a pane body's content dissolves under the header (top) and at the panel's foot, each
+/// only while content is hidden past that edge.
+const SCROLL_FADE: (f32, f32) = (20.0, 28.0);
 /// The gap between the header and a pane's first section at rest.
 const REST_TOP: f32 = 4.0;
 /// Left clearance for macOS traffic lights when the shell collapses into a top bar: from the
@@ -133,7 +143,11 @@ impl NavItem {
         if let Some(press) = self.press {
             item = item.on_press(press);
         }
-        item.focusable(true).focus_selected(on).focus_ring(2.0, -(half + 2.0), c.border_focus)
+        // A click selects the page without leaving a ring behind; Tab still lands here.
+        item.focusable(true)
+            .keyboard_focus_only()
+            .focus_selected(on)
+            .focus_ring(2.0, -(half + 2.0), c.border_focus)
     }
 }
 
@@ -170,6 +184,7 @@ pub struct SettingsShell {
     actions: Vec<El>,
     body: El,
     top: Option<f32>,
+    scroll_y: f32,
     sidebar: Option<SidebarState>,
     controls: Option<Controls>,
 }
@@ -186,6 +201,7 @@ impl SettingsShell {
             actions: Vec::new(),
             body,
             top: None,
+            scroll_y: 0.0,
             sidebar: None,
             controls: None,
         }
@@ -224,6 +240,14 @@ impl SettingsShell {
     /// Controls at the pane header's end, on the control rail.
     pub fn action(mut self, el: El) -> Self {
         self.actions.push(el);
+        self
+    }
+
+    /// Where the pane body starts scrolled, in points, so the header's hairline is right on the
+    /// first frame (a restored pane, a snapshot). Optional: from then on the shell follows the
+    /// body's own scroll.
+    pub fn scroll_y(mut self, y: f32) -> Self {
+        self.scroll_y = if y.is_finite() { y.max(0.0) } else { 0.0 };
         self
     }
 
@@ -305,14 +329,19 @@ impl SettingsShell {
             .focus_follows()
             .children(self.nav);
         topbar = topbar.child(nav_strip);
-        let panel = panel(p).mx(PANEL_INSET).mb(PANEL_INSET).child(header(p, &self.title, self.actions, 0.0));
+        let rule = Live::new(surface::scroll_rule_opacity(self.scroll_y));
+        let panel = panel(p)
+            .mx(PANEL_INSET)
+            .mb(PANEL_INSET)
+            .child(header(p, &self.title, self.actions, 0.0, &rule))
+            .child(pane_body(p, "body", self.body, Some(rule)));
         col()
             .key("window")
             .role("window")
             .fill(p.k.c.bg_deep)
             .hover_motion_within(Anim::INSTANT, Anim::INSTANT)
             .child(topbar)
-            .child(panel.child(scroll_body(p, "body", self.body)))
+            .child(panel)
     }
 
     fn build_desktop(self, p: Paint) -> El {
@@ -348,14 +377,15 @@ impl SettingsShell {
             .motion(SIDEBAR_SPRING)
             .child(inner);
         let clearance = if self.controls.is_some() { sidebar::title_clearance(p, open) } else { 0.0 };
+        let rule = Live::new(surface::scroll_rule_opacity(self.scroll_y));
         let panel = panel(p)
             .ml(PANEL_INSET)
             .mt(PANEL_INSET)
             .mr(PANEL_INSET)
             .mb(PANEL_INSET)
             .motion(SIDEBAR_SPRING)
-            .child(header(p, &self.title, self.actions, clearance))
-            .child(scroll_body(p, "body", self.body));
+            .child(header(p, &self.title, self.actions, clearance, &rule))
+            .child(pane_body(p, "body", self.body, Some(rule)));
         row()
             .key("window")
             .role("window")
@@ -380,9 +410,11 @@ fn panel(p: Paint) -> El {
 
 /// The panel's title bar, which also moves the window. The title sits on the cards' text rail;
 /// with the sidebar collapsed, `clearance` keeps it clear of the floating toggle, and the rail
-/// still centres with the cards once the panel is wide enough to clear the toggle anyway.
-fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32) -> El {
+/// still centres with the cards once the panel is wide enough to clear the toggle anyway. A
+/// device-pixel hairline along its foot shows at `rule`'s opacity: the body's scroll drives it.
+fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32, rule: &Live<f32>) -> El {
     let rail = p.m.content_max + 2.0 * p.m.card_edge();
+    let hair = p.hair.max(0.5);
     row()
         .window_drag()
         .key("pane-header")
@@ -414,6 +446,15 @@ fn header(p: Paint, title: &str, actions: Vec<El>, clearance: f32) -> El {
                 .children(actions),
         )
         .child(el().key("rail-end").grow(1.0).w(0.0).h_full())
+        .child(
+            el().key("header-rule")
+                .absolute(0.0, p.m.header_h - hair)
+                .w_full()
+                .h(hair)
+                .fill(p.k.c.border_muted)
+                .live_opacity(rule)
+                .a11y_hidden(),
+        )
 }
 
 /// The panel's content column: as wide as the panel until cards reach `content_max`, then
@@ -422,20 +463,37 @@ fn column(p: Paint, key: &str) -> El {
     col().key(key).w_full().max_w(p.m.content_max + 2.0 * p.m.card_edge()).self_center()
 }
 
-/// A vertically scrolling pane body on the page's rails. Content fades out under the header and
-/// at the panel's foot instead of clipping on a straight line; resting content sits clear of
-/// both fades.
+/// A vertically scrolling pane body on the page's rails, keyed `key`, with an overlay scroll bar
+/// over its end edge. Content fades out under the header and at the panel's foot instead of
+/// clipping on a straight line, each edge only while content is hidden past it, so a page at
+/// rest is crisp top to bottom.
 pub fn scroll_body(p: Paint, key: &str, content: El) -> El {
+    pane_body(p, key, content, None)
+}
+
+/// [`scroll_body`], driving `rule` (the header's hairline) from its scroll offset.
+fn pane_body(p: Paint, key: &str, content: El, rule: Option<Live<f32>>) -> El {
     let (top, bottom) = SCROLL_FADE;
-    col()
-        .key(key)
+    let mut viewport = col()
         .grow(1.0)
         .shrink()
         .min_h(0.0)
-        .mt(REST_TOP - top)
         // Panes swap; they never dissolve into each other.
         .transition(Transition::none())
-        .clip_fade(0.0, top, 0.0, bottom)
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(column(p, "inset").px(p.m.card_edge()).pt(top).pb(bottom).child(content))
+        .scroll_fade(ScrollFade::strength(top).linear().with_end(ScrollFade::strength(bottom).linear()))
+        // A row brought into view stops clear of the fade under the header.
+        .scroll_margin(top)
+        .child(column(p, "inset").px(p.m.card_edge()).pt(REST_TOP).pb(bottom).child(content));
+    if let Some(rule) = rule {
+        // Sets a live value only: a scroll frame moves the hairline without a view rebuild.
+        viewport = viewport.on_scroll_offset(move |at: ScrollPos| {
+            rule.set(surface::scroll_rule_opacity(at.offset[1]));
+        });
+    }
+    rune_kit::scroll_bar(p.k, &format!("{key}-area"), key, viewport)
+        .grow(1.0)
+        .shrink()
+        .min_h(0.0)
+        .transition(Transition::none())
 }

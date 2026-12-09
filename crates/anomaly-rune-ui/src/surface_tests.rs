@@ -13,12 +13,23 @@ fn seen(rim: Color, ground: Color) -> f32 {
     lightness(rune_kit::over(rim, ground))
 }
 
+/// `fill` composited over an opaque `backdrop` the way the window blends it (in sRGB).
+fn glass_over(fill: Color, backdrop: Color) -> Color {
+    crate::color::mix_srgb(backdrop, fill.alpha(1.0), fill.a)
+}
+
+/// What a level's surface shows over the page it floats on: its own fill, or its glass over
+/// the blurred page.
+fn ground(level: SurfaceLevel, p: Paint) -> Color {
+    glass_over(level.fill(p), p.k.c.bg_base)
+}
+
 #[test]
 fn every_level_is_lit_from_above_in_both_appearances() {
     for p in paints() {
         for level in SurfaceLevel::ALL {
             let (top, bottom) = level.rim(p);
-            let ground = level.fill(p);
+            let ground = ground(level, p);
             let (t, b) = (seen(top, ground), seen(bottom, ground));
             assert!(t > b, "{level:?} dark={}: top {t} should read brighter than bottom {b}", p.dark());
         }
@@ -49,10 +60,122 @@ fn the_catch_light_is_dark_only_and_stays_subtle() {
 #[test]
 fn floating_and_overlay_rise_off_the_page_in_dark() {
     let [dark, light] = paints();
-    assert!(lightness(SurfaceLevel::Floating.fill(dark)) > lightness(SurfaceLevel::Card.fill(dark)));
-    assert_eq!(SurfaceLevel::Overlay.fill(light), SurfaceLevel::Card.fill(light));
+    for level in [SurfaceLevel::Floating, SurfaceLevel::Overlay] {
+        assert!(lightness(ground(level, dark)) > lightness(SurfaceLevel::Card.fill(dark)), "{level:?}");
+        // In light the glass is paper: only its rim and shadow say how high it sits.
+        assert!(lightness(ground(level, light)) >= lightness(SurfaceLevel::Card.fill(light)) - 0.01, "{level:?}");
+    }
 }
 
+#[test]
+fn only_floating_and_overlay_surfaces_are_frosted_glass() {
+    for p in paints() {
+        for level in [SurfaceLevel::Panel, SurfaceLevel::Card] {
+            assert_eq!(level.backdrop_blur(), None, "{level:?}");
+            assert_eq!(level.fill(p).a, 1.0, "{level:?} stays opaque");
+        }
+        let (floating, overlay) = (SurfaceLevel::Floating, SurfaceLevel::Overlay);
+        let (Some(near), Some(high)) = (floating.backdrop_blur(), overlay.backdrop_blur()) else {
+            panic!("the glass levels blur what is behind them");
+        };
+        assert!(near >= 16.0 && near < high && high <= 32.0, "a softbox-wide blur that deepens as a surface rises");
+        // Dense enough to read as a surface, open enough for the window's colour to breathe.
+        for level in [floating, overlay] {
+            let a = level.fill(p).a;
+            assert!((0.85..=0.93).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
+        }
+        assert!(overlay.fill(p).a > floating.fill(p).a, "an overlay holding a whole task is the denser glass");
+    }
+}
+
+#[test]
+fn words_on_the_glass_keep_their_contrast_over_any_backdrop() {
+    use crate::color::wcag;
+    for p in paints() {
+        let c = &p.k.c;
+        // The page itself, and the harshest thing that could sit behind the glass: a blurred
+        // field of the opposite extreme.
+        let worst = if p.dark() { Color::WHITE } else { Color::BLACK };
+        for level in [SurfaceLevel::Floating, SurfaceLevel::Overlay] {
+            for backdrop in [c.bg_deep, c.bg_base, c.layer_02, worst] {
+                let glass = glass_over(level.fill(p), backdrop);
+                let body = wcag(p.text(), glass);
+                assert!(body >= 7.0, "{level:?} dark={}: body text {body:.2}:1", p.dark());
+            }
+            for backdrop in [c.bg_deep, c.bg_base, c.layer_02] {
+                let glass = glass_over(level.fill(p), backdrop);
+                let quiet = wcag(p.muted(), glass);
+                assert!(quiet >= 4.5, "{level:?} dark={}: muted text {quiet:.2}:1", p.dark());
+            }
+        }
+    }
+}
+
+#[test]
+fn the_header_rule_is_invisible_at_rest_and_whole_once_scrolled() {
+    let (from, to) = SCROLL_RULE;
+    assert_eq!(scroll_rule_opacity(0.0), 0.0);
+    assert_eq!(scroll_rule_opacity(from), 0.0);
+    assert_eq!(scroll_rule_opacity(to), 1.0);
+    assert_eq!(scroll_rule_opacity(400.0), 1.0);
+    // Rubber-banding past the top and nonsense never show it.
+    assert_eq!(scroll_rule_opacity(-30.0), 0.0);
+    assert_eq!(scroll_rule_opacity(f32::NAN), 0.0);
+    let mid = scroll_rule_opacity((from + to) / 2.0);
+    assert!((mid - 0.5).abs() < 1e-6, "a straight ramp: {mid}");
+    let mut last = 0.0;
+    for step in 0..=40 {
+        let at = scroll_rule_opacity(step as f32 * 0.5);
+        assert!(at >= last, "never steps back while scrolling down");
+        last = at;
+    }
+}
+
+#[derive(Default)]
+struct Pane;
+
+fn long_pane(_: &Pane, _: &mut rune::Cx<Pane>) -> rune::El {
+    let p = Paint::new(true, DensityProfile::Utility, 2.0);
+    let rows = (0..40).map(|at| rune::el().key(format!("row-{at}")).w_full().h(48.0));
+    let body = rune::col().key("content").children(rows);
+    rune::row()
+        .key("root")
+        .w_full()
+        .h_full()
+        .child(crate::settings::SettingsShell::new("General", body).build(p))
+        .child(apply(rune::col().key("glass").size(80.0, 40.0), p, SurfaceLevel::Floating, 8.0))
+}
+
+#[test]
+fn the_header_rule_follows_the_body_scroll_without_a_view_rebuild() {
+    let mut rt = rune::Runtime::new(Pane, long_pane, (960.0, 640.0), rune::Env::new(true, 2.0));
+    rt.frame(0.0);
+    let info = |rt: &rune::Runtime<Pane>, key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key));
+    let rule = |rt: &rune::Runtime<Pane>| info(rt, "header-rule").map(|e| e.opacity);
+    assert_eq!(rule(&rt), Some(0.0), "at rest the header and body are one sheet");
+    let glass = info(&rt, "glass").map(|e| e.backdrop_blur);
+    assert_eq!(glass, SurfaceLevel::Floating.backdrop_blur(), "floating surfaces frost what is behind");
+    rt.update(|_, tx| tx.scroll_to_y("body", 400.0));
+    for at in 1..=30 {
+        rt.frame(at as f64 / 60.0);
+    }
+    assert_eq!(rule(&rt), Some(1.0), "scrolled, the hairline separates the header");
+
+    rt.update(|_, tx| tx.scroll_to_y("body", 0.0));
+    for at in 31..=60 {
+        rt.frame(at as f64 / 60.0);
+    }
+    assert_eq!(rule(&rt), Some(0.0), "back at the top it is gone again");
+}
+
+#[test]
+fn the_settings_shell_builds_at_rest_and_scrolled() {    for p in paints() {
+        for y in [0.0, 10.0, 400.0, f32::NAN] {
+            let _ = crate::settings::SettingsShell::new("General", rune::col().key("content")).scroll_y(y).build(p);
+        }
+        let _ = crate::settings::scroll_body(p, "body", rune::col().key("content"));
+    }
+}
 #[test]
 fn callout_rims_keep_their_hue_and_take_the_light_on_top() {
     for p in paints() {
