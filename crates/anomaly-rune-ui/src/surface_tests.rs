@@ -82,7 +82,7 @@ fn only_floating_and_overlay_surfaces_are_frosted_glass() {
         // Dense enough to read as a surface, open enough for the window's colour to breathe.
         for level in [floating, overlay] {
             let a = level.fill(p).a;
-            assert!((0.85..=0.93).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
+            assert!((0.85..=0.95).contains(&a), "{level:?} dark={}: alpha {a}", p.dark());
         }
         assert!(overlay.fill(p).a > floating.fill(p).a, "an overlay holding a whole task is the denser glass");
     }
@@ -169,7 +169,8 @@ fn the_header_rule_follows_the_body_scroll_without_a_view_rebuild() {
 }
 
 #[test]
-fn the_settings_shell_builds_at_rest_and_scrolled() {    for p in paints() {
+fn the_settings_shell_builds_at_rest_and_scrolled() {
+    for p in paints() {
         for y in [0.0, 10.0, 400.0, f32::NAN] {
             let _ = crate::settings::SettingsShell::new("General", rune::col().key("content")).scroll_y(y).build(p);
         }

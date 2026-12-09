@@ -22,11 +22,11 @@ cargo run -p anomaly-showcase
 
 | Pane | What it shows |
 | --- | --- |
-| General | Settings cards with icons, switches, segmented controls, a language Picker, description, status and problem lines, and a header `⋯` ActionMenu (Export, Copy diagnostics, Reset with Undo) |
+| General | Settings cards with icons, switches, liquid Segmented controls, a language Picker, description, status and problem lines, and a header `⋯` ActionMenu (Export, Copy diagnostics, Reset with Undo) |
 | Shortcuts | A clickable strip of 3D keycaps that sink on a spring (modifiers latch), and inline and field recorders with real key capture and reserved-chord conflicts |
-| Appearance | Surfaces and elevation, radii and borders, the type ramp, status pills and dots, buttons and live controls, toasts, callouts, and an EmptyState |
+| Appearance | Surfaces and elevation, radii and borders, the type ramp, status pills and dots, buttons (Delete is a ConfirmButton) and live controls, toasts, callouts, and an EmptyState |
 | Permissions | Microphone, Accessibility, Screen Recording and Notifications, each moving Required → Needs restart → Granted |
-| Modals | Narrow confirmation, medium form and wide reference modals, over a content-inset or full-window scrim |
+| Modals | Narrow confirmation, medium form (an empty name says so under its field) and wide reference modals, over a content-inset or full-window scrim |
 | About | App mark, a channel StatusPill, version and build, an update check (Up to date → Checking → Update available), and links |
 
 - **⌘K** (Ctrl+K off macOS), or the sidebar's Quick Jump pill, opens the palette from any pane. It
@@ -75,9 +75,13 @@ fn view(s: &State, cx: &mut rune::Cx<State>) -> rune::El {
 crates/anomaly-rune-ui/src/
   theme.rs             Paint, Metrics, cached Kit, tones, motion tokens on the kit
   theme/profiles.rs    The Utility, Vault and Workspace density profiles
-  surface.rs           SurfaceLevel (Panel, Card, Floating, Overlay): one top-lit rim and shadow set;
+  surface.rs           SurfaceLevel (Panel, Card, Floating, Overlay): one top-lit rim and shadow set,
+                       frosted glass for what floats; the header hairline's scroll ramp;
                        control_field and mini_caps, the one mold for fields and miniature keycaps
-  motion.rs            SWIFT/SNAP/MENU/SETTLE/DISCLOSURE springs; modal, popover and menu transitions
+  motion.rs            SWIFT/SNAP/MENU/SETTLE/DISCLOSURE springs; modal, popover and menu transitions;
+                       tactile_press (0.97 on press) and the LEAD/TRAIL edges of a sliding selection
+  segmented.rs         Segmented: a radio group whose pill stretches toward a pick and settles whole
+  confirm_button.rs    ConfirmButton and ConfirmState: press once to arm, again within 4 s to confirm
   picker.rs            Picker (Inline and Field), its anchored top-lit listbox and keyboard handling
   picker/state.rs      PickerState (open, highlight, type-ahead) and PickerOption
   menu.rs              ActionMenu: an anchored top-lit command menu with shortcuts, checks, danger items
@@ -96,7 +100,8 @@ crates/anomaly-rune-ui/src/
   copy.rs              CopyButton with 1.2s spring checkmark morph over rune_kit::CopyButtonState
   keycaps.rs           3D keycaps, trays and chords
   shortcut_recorder.rs Inline and field recorders over rune-headless's capture state
-  modal.rs             ModalPanel (dialog/alertdialog + focus shield), ModalSheet, ScrimBounds
+  modal.rs             ModalPanel (dialog/alertdialog + focus shield), ModalSheet, ScrimBounds,
+                       field_error (a field's inline error, folded open under it)
   palette.rs           ⌘K CommandPalette (Combobox ARIA, drill-down breadcrumbs, palette_trigger)
   palette/state.rs     PaletteState, PaletteItem, PaletteStep, PaletteKey
   palette/rank.rs      Tiered fuzzy ranker with word-boundary DP subsequence alignment
@@ -117,11 +122,22 @@ radii and segment padding, label-sized segments, and Escape closing popovers whe
 **Light.** Every raised surface is lit from above: a half-point rim brighter along its top edge
 than its bottom, a faint catch-light inside the top edge in dark, and shadows that lengthen
 with height. `surface::apply(el, p, SurfaceLevel::Card, radius)` draws it; the panel, cards,
-pickers and callouts all use it.
+pickers and callouts all use it. Floating and overlay surfaces are frosted glass: the window
+behind is blurred under a dense tint, so words on them keep full contrast. A pane's header
+grows a hairline only once its body scrolls under it.
 
 **Motion.** Springs never bounce, and exits run 20–27% faster than entrances. Popovers scale
 from the corner facing their trigger and glide out 4 pt. Context menus open in the frame they're
-asked for, and ⌘K has no motion at all. Under Reduce Motion everything becomes a 0.15 s fade.
+asked for, and ⌘K has no motion at all. Pressed controls sink to 0.97 (`motion::tactile_press`) and spring back. A
+Segmented control's pill leads with one edge and trails with the other, so it stretches toward
+a pick; keys land it in the same frame. Under Reduce Motion everything becomes a 0.15 s fade.
+
+**Asking and answering.** `ConfirmButton` asks once, in place, before an everyday destructive
+action: the first press arms it ("Delete" rolls to "Confirm delete?"), a second within 4 s
+confirms, and it relaxes on its own. The host ticks its `ConfirmState` from `poll`, so an idle
+window draws nothing. `field_error(p, key, message)` folds a calm danger line open under a
+field instead of shaking the sheet. The showcase window calls `Cx::keyboard_focus_only`, so a
+click never flashes a focus ring while Tab always draws one.
 
 **Colour.** The neutrals are OpenCode's exactly. Each status role has three materials: an ink
 for words and line icons, an 8% wash and 20% rim of its signal over the card for callouts and

@@ -39,8 +39,8 @@ use crate::theme::Paint;
 /// Between the groove's edge and the pill: the pill's corner is the groove's less this.
 pub const INSET: f32 = 2.0;
 /// A segment's side padding in a [`Segmented::compact`] control: every density's label still
-/// reads whole in a sidebar dragged down to 180 pt.
-pub const COMPACT_PX: f32 = 4.0;
+/// reads whole in a sidebar dragged down to its narrowest, in every profile.
+pub const COMPACT_PX: f32 = 3.0;
 /// How long an unselected label takes to dim again after the pointer leaves it.
 const HOVER_OUT: f32 = 0.10;
 

@@ -2,7 +2,7 @@
 //! Sonner toasts with real Undo snapshots, copy button states, and each pane's settings.
 
 use anomaly_rune_ui::{
-    Channel, CopyButtonState, DensityProfile, MenuState, PaletteState, PermissionStatus, PickerState, ScrimBounds,
+    Channel, ConfirmState, CopyButtonState, DensityProfile, MenuState, PaletteState, PermissionStatus, PickerState, ScrimBounds,
     SettingEntry, SettingsSearchState, ShortcutRecorderState, SidebarState, Toast, ToastHost,
     UpdateStatus,
 };
@@ -192,6 +192,8 @@ impl Default for Shortcuts {
 #[derive(Default)]
 pub struct Form {
     pub name: TextEdit,
+    /// Shown under the name field after a Save with no name; gone once it has one again.
+    pub name_error: Option<&'static str>,
     pub note: TextEdit,
     pub visibility: String,
     pub visibility_picker: PickerState,
@@ -224,11 +226,13 @@ pub struct Controls {
     /// Interface scale, in percent.
     pub scale: f32,
     pub checked: bool,
+    /// The Delete button that asks once, in place.
+    pub delete_confirm: ConfirmState,
 }
 
 impl Default for Controls {
     fn default() -> Self {
-        Self { switch: true, segment: 1, scale: 100.0, checked: true }
+        Self { switch: true, segment: 1, scale: 100.0, checked: true, delete_confirm: ConfirmState::Idle }
     }
 }
 
@@ -373,6 +377,7 @@ impl Default for Studio {
             scrim: ScrimBounds::ContentInset,
             form: Form {
                 name: TextEdit::new("Atlas"),
+                name_error: None,
                 note: TextEdit::new("Research notes and drafts"),
                 visibility: "team".to_owned(),
                 visibility_picker: PickerState::new(),
@@ -518,6 +523,7 @@ impl Studio {
         changed |= self.copy_path.poll(now);
         changed |= self.copy_version.poll(now);
         changed |= self.copy_demo.poll(now);
+        changed |= self.controls.delete_confirm.tick(now);
         changed
     }
 }

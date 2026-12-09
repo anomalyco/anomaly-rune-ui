@@ -1,5 +1,5 @@
 use anomaly_rune_ui::{
-    COPY_DURATION, DensityProfile, FLASH_SECS, PermissionStatus, ScrimBounds, Toast, UpdateStatus,
+    ARMED_SECS, COPY_DURATION, DensityProfile, FLASH_SECS, PermissionStatus, ScrimBounds, Toast, UpdateStatus,
 };
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
@@ -278,7 +278,7 @@ fn the_sidebar_switches_read_whole_at_every_density() {
             let sidebar = anomaly_rune_ui::SidebarState::new(profile.metrics().sidebar_w);
             let width = chrome::sidebar_room(p, &sidebar);
             assert!(
-                chrome::density_control(profile, width).labels_fit(p.k),
+                chrome::density_control(p, profile, width).labels_fit(p),
                 "density labels cut at {profile:?} ({width} pt)"
             );
         }
@@ -457,4 +457,111 @@ fn every_library_component_is_on_screen() {
         assert!(rt.find(key).is_some(), "{key}");
     }
     assert!(rt.find("count").is_some(), "the sidebar's Permissions count is a status pill");
+}
+
+#[test]
+fn delete_asks_once_in_place_then_answers_with_a_toast() {
+    let mut rt = runtime_sized((860.0, 2400.0));
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.1);
+    assert!(rt.find("button-delete").is_some());
+    rt.click("button-delete");
+    rt.frame(0.2);
+    assert!(rt.state.controls.delete_confirm.is_armed(), "the first press arms it");
+    assert!(rt.state.toasts.is_empty(), "and deletes nothing yet");
+    rt.click("button-delete");
+    rt.frame(0.3);
+    assert!(!rt.state.controls.delete_confirm.is_armed(), "the second press confirms and rests it");
+    assert_eq!(rt.state.toasts.len(), 1, "Item deleted");
+}
+
+#[test]
+fn an_armed_delete_relaxes_on_its_own_and_idles_without_frames() {
+    let mut rt = runtime_sized((860.0, 2400.0));
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.1);
+    rt.click("button-delete");
+    let mut tx = rune::Tx::default();
+    let anomaly_rune_ui::ConfirmState::Armed { until } = rt.state.controls.delete_confirm else {
+        panic!("the first press arms it");
+    };
+    assert!(!rt.state.tick(until - ARMED_SECS / 2.0, &mut tx), "armed and waiting asks for nothing");
+    assert!(rt.state.tick(until, &mut tx), "running out relaxes it");
+    assert!(!rt.state.controls.delete_confirm.is_armed());
+    assert!(!rt.state.tick(until + 1.0, &mut tx), "and then the window idles");
+    assert!(rt.state.toasts.is_empty(), "nothing was deleted");
+}
+
+#[test]
+fn renaming_to_nothing_keeps_the_form_open_and_says_why_under_the_field() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.open_modal(ModalKind::Form);
+        s.form.name = rune::TextEdit::new("   ");
+    });
+    rt.frame(1.0);
+    assert!(rt.find("name-error").is_some(), "the error's slot sits under the field");
+    assert!(rt.find("message").is_none(), "and shows nothing while untouched");
+    rt.click("save");
+    rt.frame(1.5);
+    assert_eq!(rt.state.modal, Some(ModalKind::Form), "an empty name doesn't close the form");
+    assert_eq!(rt.state.form.name_error, Some(panes::modals::NAME_REQUIRED));
+    assert!(rt.find("message").is_some(), "the error folds open under the name");
+    assert!(rt.state.toasts.is_empty());
+
+    rt.update(|s, _| {
+        s.form.name = rune::TextEdit::new("Atlas 2");
+        s.form_name_edited();
+    });
+    rt.frame(2.0);
+    assert_eq!(rt.state.form.name_error, None, "a name clears the error as it's typed");
+    rt.click("save");
+    rt.frame(2.5);
+    assert_eq!(rt.state.modal, None, "a named workspace saves and closes");
+    assert_eq!(rt.state.toasts.len(), 1);
+}
+
+#[test]
+fn typing_into_the_empty_name_field_clears_its_error() {
+    let mut rt = runtime();
+    rt.update(|s, _| {
+        s.open_modal(ModalKind::Form);
+        s.form.name = rune::TextEdit::new("");
+        s.form.name_error = Some(panes::modals::NAME_REQUIRED);
+    });
+    rt.frame(1.0);
+    rt.update(|_, tx| tx.focus("name-field", true));
+    rt.frame(1.1);
+    rt.key(plain(Key::Text("A".into())));
+    rt.frame(1.2);
+    assert_eq!(rt.state.form.name.text, "A");
+    assert_eq!(rt.state.form.name_error, None, "the field's own edit clears the error");
+}
+
+#[test]
+fn clicking_a_control_never_lights_a_focus_ring_but_tab_does() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::Modals));
+    rt.frame(0.1);
+    rt.click("scrim-control-1");
+    rt.frame(0.2);
+    assert_eq!(rt.state.scrim, ScrimBounds::Window, "the click picks");
+    assert!(!rt.has_focus(), "but takes no focus, so no ring flashes");
+    rt.key(plain(Key::Tab));
+    rt.frame(0.3);
+    assert!(rt.has_focus(), "Tab still walks focus");
+}
+
+#[test]
+fn the_pane_header_rule_appears_once_the_body_scrolls() {
+    let mut rt = runtime();
+    rt.update(|s, _| s.go(Pane::Appearance));
+    rt.frame(0.0);
+    let rule = |rt: &Runtime<Studio>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some("header-rule")).map(|e| e.opacity);
+    assert_eq!(rule(&rt), Some(0.0), "at rest the header and body are one sheet");
+    rt.update(|_, tx| tx.scroll_to_y("body", 240.0));
+    for at in 1..=30 {
+        rt.frame(at as f64 / 60.0);
+    }
+    assert_eq!(rule(&rt), Some(1.0), "scrolled, a hairline separates the header");
 }

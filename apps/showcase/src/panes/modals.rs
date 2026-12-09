@@ -1,24 +1,26 @@
 //! Modals: the three widths over either scrim. The content-inset scrim scopes the modal to the
 //! panel, so the sidebar beside it stays live.
 
+use anomaly_rune_ui::motion::tactile_press;
 use anomaly_rune_ui::{
-    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle, ScrimBounds, SettingsRow,
-    SettingsSection, Toast, keycaps, page, surface,
+    KeySize, ModalPanel, ModalSheet, ModalWidth, Paint, Picker, PickerOption, PickerStyle, ScrimBounds, Segmented,
+    SettingsRow, SettingsSection, Toast, field_error, keycaps, page, surface,
 };
-use rune::{Color, El, Shadow, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl, TextInput};
+use rune::{Color, El, Shadow, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, TextInput};
 use rune_theme_opencode::icons;
 
 use crate::state::{ModalKind, PRIMARY, Studio};
 
+/// A large row or footer button keyed `key`, sinking under the pointer.
+fn push(p: Paint, key: &str, button: Button) -> El {
+    tactile_press(button.control_size(ControlSize::Large).build(p.k).key(key.to_owned()), p)
+}
+
 pub fn render(s: &Studio, p: Paint) -> El {
     let open = |kind: ModalKind| {
-        Button::new("Open")
-            .variant(ButtonVariant::Neutral)
-            .control_size(ControlSize::Large)
-            .on_press(move |s: &mut Studio| s.open_modal(kind))
-            .build(p.k)
-            .key(kind.trigger_key())
+        let button = Button::new("Open").variant(ButtonVariant::Neutral).on_press(move |s: &mut Studio| s.open_modal(kind));
+        push(p, kind.trigger_key(), button)
     };
     let presentations = SettingsSection::new("presentations", "Presentations")
         .row(
@@ -42,13 +44,13 @@ pub fn render(s: &Studio, p: Paint) -> El {
                 .control(open(ModalKind::Reference))
                 .build(p),
         );
-    let scrim = SegmentedControl::new(&["Content inset", "Full window"], Some(usize::from(s.scrim == ScrimBounds::Window)))
-        .fit()
+    let covers = Some(usize::from(s.scrim == ScrimBounds::Window));
+    let scrim = Segmented::new("scrim-control", &["Content inset", "Full window"], covers)
+        .label("Covers")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| {
             s.scrim = if index == 1 { ScrimBounds::Window } else { ScrimBounds::ContentInset };
         })
-        .build(p.k)
-        .key("scrim-control");
+        .build(p);
     let scrims = SettingsSection::new("scrim", "Scrim").row(
         SettingsRow::new("scrim-row", "Covers")
             .icon(&icons::LAYOUT_LEFT_PARTIAL)
@@ -62,9 +64,34 @@ pub fn render(s: &Studio, p: Paint) -> El {
     page(p, "modals", [presentations.build(p), scrims.build(p)])
 }
 
+/// What the form modal says when Save finds no name.
+pub const NAME_REQUIRED: &str = "Workspace name can't be empty.";
+
+impl Studio {
+    /// The form modal's Save: a workspace needs a name, so an empty one stays open and says so
+    /// under the field; otherwise it closes and confirms the rename.
+    pub fn save_form(&mut self, tx: &mut Tx) {
+        let name = self.form.name.text.trim().to_owned();
+        if name.is_empty() {
+            self.form.name_error = Some(NAME_REQUIRED);
+            return;
+        }
+        close(self);
+        self.toast(Toast::success(format!("Renamed to “{name}”")), tx);
+    }
+
+    /// The name field changed: its error goes as soon as it has a name again.
+    pub fn form_name_edited(&mut self) {
+        if !self.form.name.text.trim().is_empty() {
+            self.form.name_error = None;
+        }
+    }
+}
+
 fn close(s: &mut Studio) {
     s.modal = None;
     s.form.visibility_picker.close();
+    s.form.name_error = None;
 }
 
 /// Who sees a renamed workspace: the form modal's field picker.
@@ -171,25 +198,15 @@ fn confirm(p: Paint) -> El {
     ModalPanel::alert("confirm-modal", "Sign out of Anomaly?", ModalWidth::Narrow)
         .description("Your other devices stay signed in.")
         .body(well(p, "account-well", p.m.radii.lg).child(account))
-        .button(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Large)
-                .on_press(close)
-                .build(p.k)
-                .key("cancel"),
-        )
-        .button(
-            Button::new("Sign Out")
-                .variant(ButtonVariant::Danger)
-                .control_size(ControlSize::Large)
-                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                    s.modal = None;
-                    s.toast(Toast::warning("Signed out").description("Drafts on this Mac are kept."), tx);
-                })
-                .build(p.k)
-                .key("sign-out"),
-        )
+        .button(push(p, "cancel", Button::new("Cancel").variant(ButtonVariant::Neutral).on_press(close)))
+        .button(push(
+            p,
+            "sign-out",
+            Button::new("Sign Out").variant(ButtonVariant::Danger).on_press_tx(|s: &mut Studio, tx: &mut Tx| {
+                s.modal = None;
+                s.toast(Toast::warning("Signed out").description("Drafts on this Mac are kept."), tx);
+            }),
+        ))
         .build(p)
 }
 
@@ -207,15 +224,10 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
     .label("Visibility")
     .on_choose(|s: &mut Studio, id, _| s.form.visibility = id.to_owned())
     .build(p, popups);
-    let field = |key: &str, label: &str, edit: &rune::TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut rune::TextEdit| {
-        let input = TextInput::new(edit)
-            .large()
-            .placeholder(placeholder.to_owned())
-            .label(label.to_owned())
-            .width(None)
-            .on_edit(access)
-            .build(p.k)
-            .key(format!("{key}-field"));
+    let input = |label: &str, edit: &TextEdit, placeholder: &str, access: fn(&mut Studio) -> &mut TextEdit| {
+        TextInput::new(edit).large().placeholder(placeholder.to_owned()).label(label.to_owned()).width(None).on_edit(access)
+    };
+    let field = |key: &str, label: &str, input: El| {
         col()
             .key(key.to_owned())
             .w_full()
@@ -223,13 +235,21 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
             .child(text(label.to_owned()).key("label").font(p.label()).color(p.muted()).a11y_hidden())
             .child(input)
     };
+    let name = input("Name", &f.name, "Workspace name", |s| &mut s.form.name)
+        .on_change(|s: &mut Studio, _: &mut Tx| s.form_name_edited())
+        .on_submit(|s: &mut Studio, tx: &mut Tx| s.save_form(tx))
+        .build(p.k)
+        .key("name-field");
+    // No gap: the error carries its own room above it, so a valid field takes none.
+    let name = col().key("name-input").w_full().child(name).child(field_error(p, "name-error", f.name_error));
+    let note = input("Description", &f.note, "Optional", |s| &mut s.form.note).build(p.k).key("note-field");
     let fields = col()
         .key("form-fields")
         .w_full()
         .px(p.m.row_px)
         .gap(14.0)
-        .child(field("name", "Name", &f.name, "Workspace name", |s| &mut s.form.name))
-        .child(field("note", "Description", &f.note, "Optional", |s| &mut s.form.note))
+        .child(field("name", "Name", name))
+        .child(field("note", "Description", note))
         .child(
             col()
                 .key("visibility-group")
@@ -251,31 +271,15 @@ fn form(s: &Studio, p: Paint, popups: &mut Vec<El>) -> El {
                 .continuous_corners(),
         ),
     );
-    let empty = f.name.text.trim().is_empty();
     ModalPanel::new("form-modal", "Rename workspace", ModalWidth::Medium)
         .body(fields)
         .body(notify)
-        .button(
-            Button::new("Cancel")
-                .variant(ButtonVariant::Neutral)
-                .control_size(ControlSize::Large)
-                .on_press(close)
-                .build(p.k)
-                .key("cancel"),
-        )
-        .button(
-            Button::new("Save")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Large)
-                .disabled(empty)
-                .on_press_tx(|s: &mut Studio, tx: &mut Tx| {
-                    s.modal = None;
-                    let name = s.form.name.text.trim().to_owned();
-                    s.toast(Toast::success(format!("Renamed to “{name}”")), tx);
-                })
-                .build(p.k)
-                .key("save"),
-        )
+        .button(push(p, "cancel", Button::new("Cancel").variant(ButtonVariant::Neutral).on_press(close)))
+        .button(push(
+            p,
+            "save",
+            Button::new("Save").variant(ButtonVariant::Contrast).on_press_tx(|s: &mut Studio, tx: &mut Tx| s.save_form(tx)),
+        ))
         .build(p)
 }
 
@@ -346,14 +350,7 @@ fn reference(p: Paint) -> El {
     ModalPanel::new("reference-modal", "Keyboard shortcuts", ModalWidth::Wide)
         .close_button(close)
         .body(body)
-        .button(
-            Button::new("Done")
-                .variant(ButtonVariant::Contrast)
-                .control_size(ControlSize::Large)
-                .on_press(close)
-                .build(p.k)
-                .key("done"),
-        )
+        .button(push(p, "done", Button::new("Done").variant(ButtonVariant::Contrast).on_press(close)))
         .build(p)
 }
 

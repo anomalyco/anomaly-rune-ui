@@ -124,7 +124,7 @@ pub const RIM: f32 = 0.5;
 /// The glass tint's opacity as `(dark, light)`: dense enough that the blurred window reads as a
 /// soft wash of colour, never as shapes competing with the words on top.
 pub const GLASS_FLOATING: (f32, f32) = (0.86, 0.88);
-pub const GLASS_OVERLAY: (f32, f32) = (0.90, 0.92);
+pub const GLASS_OVERLAY: (f32, f32) = (0.90, 0.94);
 
 /// Where a pane header's hairline fades in as the body scrolls under it, in points of scroll:
 /// invisible at rest, whole once a row has slipped under the header.
@@ -148,7 +148,8 @@ pub fn apply_fill(el: El, p: Paint, level: SurfaceLevel, radius: f32, fill: Colo
     let mut el = el.fill(fill).radius(radius).continuous_corners().border_gradient(RIM, top, bottom);
     if let Some(sigma) = level.backdrop_blur() {
         el = el.backdrop_blur(sigma);
-    }    for &(y, blur, alpha) in level.drops(p) {
+    }
+    for &(y, blur, alpha) in level.drops(p) {
         el = el.box_shadow(Shadow { y, blur, color: Color::BLACK.alpha(alpha), ..Shadow::default() });
     }
     match level.catch_light(p) {

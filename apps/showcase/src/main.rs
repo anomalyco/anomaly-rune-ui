@@ -127,6 +127,11 @@ fn spec() -> AppSpec<Studio> {
             }),
             ("confirm", |s| s.open_modal(ModalKind::Confirm)),
             ("form", |s| s.open_modal(ModalKind::Form)),
+            ("form-error", |s| {
+                s.open_modal(ModalKind::Form);
+                s.form.name = rune::TextEdit::new("");
+                s.form.name_error = Some(panes::modals::NAME_REQUIRED);
+            }),
             ("form-picker", |s| {
                 s.open_modal(ModalKind::Form);
                 s.form.visibility_picker.open_from_keyboard(&panes::modals::visibility_options(), Some("team"));

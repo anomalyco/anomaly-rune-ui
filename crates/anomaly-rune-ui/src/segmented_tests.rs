@@ -93,13 +93,14 @@ fn a_fixed_width_shares_equally_and_never_cuts_a_label_it_can_hold() {
 }
 
 #[test]
-fn compact_holds_every_density_name_at_180_points_in_every_profile() {
+fn compact_holds_every_density_name_in_the_narrowest_sidebar_in_every_profile() {
     for profile in DensityProfile::ALL {
         for dark in [false, true] {
             let p = Paint::new(dark, profile, 2.0);
-            let s = Segmented::new("density", &DENSITIES, Some(0)).width(Some(180.0)).compact(true);
+            let room = crate::SidebarState::new(crate::SIDEBAR_MIN).room(p);
+            let s = Segmented::new("density", &DENSITIES, Some(0)).width(Some(room)).compact(true);
             assert!(s.labels_fit(p), "{profile:?} dark {dark}: {:?}", s.needs(p));
-            let loose = Segmented::new("density", &DENSITIES, Some(0)).width(Some(180.0));
+            let loose = Segmented::new("density", &DENSITIES, Some(0)).width(Some(room));
             assert!(loose.needs(p).iter().sum::<f32>() > s.needs(p).iter().sum::<f32>());
         }
     }

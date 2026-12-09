@@ -2,19 +2,19 @@
 //! combined inline Settings search + ⌘K Quick Jump row, grouped nav, appearance/density switches,
 //! modals, ⌘K drill-down palette, and Sonner ToastOverlay.
 
-use std::sync::OnceLock;
-
 use anomaly_rune_ui::{
-    CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, SettingsSearch, SettingsShell,
+    CommandPalette, DensityProfile, NavItem, Paint, PermissionStatus, Segmented, SettingsSearch, SettingsShell,
     SidebarState, StatusPill, ToastOverlay, Tone, app_mark, nav_group,
 };
 use rune::{Cx, El, Tx, col, row, text};
-use rune_kit::{Kit, SegmentedControl, SegmentedMetrics};
 
 use crate::state::{PRIMARY, Pane, Studio, searchable_settings};
 use crate::{actions, commands, panes};
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    // A click never lights a focus ring on a button, switch or segment; Tab and the arrow keys
+    // always do, and text fields still take focus on click.
+    cx.keyboard_focus_only();
     let p = Paint::from_cx(cx, s.dark, s.profile);
     let dark = p.dark();
     let mut layer = Vec::new();
@@ -140,43 +140,29 @@ pub fn sidebar_room(p: Paint, sidebar: &SidebarState) -> f32 {
     sidebar.room(p)
 }
 
-/// The density switch, every profile's name whole at every profile's sidebar width.
-pub fn density_control(current: DensityProfile, width: f32) -> SegmentedControl {
+/// The density switch at `width`, every profile's name whole: it tightens its segments'
+/// padding only when the sidebar is dragged too narrow for the profile's own.
+pub fn density_control(p: Paint, current: DensityProfile, width: f32) -> Segmented {
     let labels: Vec<&str> = DensityProfile::ALL.iter().map(|d| d.label()).collect();
-    SegmentedControl::new(&labels, Some(current.index()))
-        .label("Density")
-        .width(Some(width))
+    let control = Segmented::new("density-switch", &labels, Some(current.index())).label("Density").width(Some(width));
+    let tight = !control.labels_fit(p);
+    control
+        .compact(tight)
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.set_profile(DensityProfile::from_index(index)))
 }
 
-/// Segment padding for a sidebar dragged too narrow for the profile's own: every density's
-/// labels still read whole at [`anomaly_rune_ui::SIDEBAR_MIN`].
-const TIGHT_SEGMENT_PX: f32 = 4.0;
-
-/// The kit the density switch is built with at `width`: the profile's own while its labels fit,
-/// else the same kit with tighter segment padding (built once per appearance, density and
-/// blend mode).
-pub fn switch_kit(p: Paint, width: f32) -> &'static Kit {
-    if density_control(p.profile, width).labels_fit(p.k) {
-        return p.k;
-    }
-    static TIGHT: [[[OnceLock<Kit>; 2]; 3]; 2] = [const { [const { [const { OnceLock::new() }; 2] }; 3] }; 2];
-    let srgb = rune::theme::blends_srgb();
-    TIGHT[usize::from(p.dark())][p.profile.index()][usize::from(srgb)].get_or_init(|| {
-        let mut k = p.k.clone();
-        let segmented = k.metrics.segmented.unwrap_or_else(|| SegmentedMetrics::kit(&k));
-        k.metrics.segmented = Some(SegmentedMetrics { padding_x: TIGHT_SEGMENT_PX, ..segmented });
-        k
-    })
+/// Light or Dark, keyed `key`; fills `width`, or fits its labels with `None`.
+fn appearance_control(key: &str, dark: bool, width: Option<f32>) -> Segmented {
+    let control = Segmented::new(key, &["Light", "Dark"], Some(usize::from(dark))).label("Appearance");
+    let control = match width {
+        Some(w) => control.width(Some(w)),
+        None => control.fit(),
+    };
+    control.on_pick(|s: &mut Studio, index, tx: &mut Tx| s.set_dark(index == 1, tx))
 }
 
 fn compact_appearance(dark: bool, p: Paint) -> El {
-    SegmentedControl::new(&["Light", "Dark"], Some(usize::from(dark)))
-        .label("Appearance")
-        .fit()
-        .on_pick(|s: &mut Studio, index, tx: &mut Tx| s.set_dark(index == 1, tx))
-        .build(p.k)
-        .key("compact-appearance")
+    appearance_control("compact-appearance", dark, None).build(p)
 }
 
 /// The sidebar's foot: a hairline off the list above, the appearance and density switches,
@@ -194,13 +180,8 @@ fn switches(s: &Studio, p: Paint, dark: bool) -> El {
         .mb(6.0)
         .fill(if dark { p.k.light(0.07) } else { p.k.dark_a(0.07) })
         .a11y_hidden();
-    let appearance = SegmentedControl::new(&["Light", "Dark"], Some(usize::from(dark)))
-        .label("Appearance")
-        .width(Some(width))
-        .on_pick(|s: &mut Studio, index, tx: &mut Tx| s.set_dark(index == 1, tx))
-        .build(p.k)
-        .key("appearance-switch");
-    let density = density_control(s.profile, width).build(switch_kit(p, width)).key("density-switch");
+    let appearance = appearance_control("appearance-switch", dark, Some(width)).build(p);
+    let density = density_control(p, s.profile, width).build(p);
     col()
         .key("switches")
         .pt(12.0)
@@ -230,8 +211,7 @@ mod tests {
             for profile in DensityProfile::ALL {
                 let p = Paint::new(dark, profile, 1.0);
                 let width = super::sidebar_room(p, &SidebarState::new(SIDEBAR_MIN));
-                let k = super::switch_kit(p, width);
-                assert!(super::density_control(profile, width).labels_fit(k), "{profile:?} cut at {width} pt");
+                assert!(super::density_control(p, profile, width).labels_fit(p), "{profile:?} cut at {width} pt");
             }
         }
     }

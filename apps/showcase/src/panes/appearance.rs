@@ -2,18 +2,18 @@
 //! every button and live control, the toasts, copy morph and callouts that answer an action, and
 //! the empty state a list shows before it has anything in it.
 
+use anomaly_rune_ui::copy::LABEL_TRAIL;
+use anomaly_rune_ui::motion::tactile_press;
 use anomaly_rune_ui::surface::{self, SurfaceLevel};
 use anomaly_rune_ui::{
-    Callout, CopyButton, EmptyState, Paint, SettingsRow, SettingsSection, StatusPill, Toast, Tone, page,
+    Callout, ConfirmButton, CopyButton, EmptyState, Paint, Segmented, SettingsRow, SettingsSection, StatusPill,
+    Toast, Tone, page,
 };
 use rune::{Color, El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, SegmentedControl, Slider};
+use rune_kit::{Button, ButtonVariant, Checkbox, ControlSize, Slider};
 use rune_theme_opencode::icons;
 
 use crate::state::{PRIMARY, SCALE_RANGE, SEGMENTS, Studio};
-
-/// A labelled copy button's inset after its label.
-const COPY_LABEL_TRAIL: f32 = 8.0;
 
 pub fn render(s: &Studio, p: Paint) -> El {
     page(
@@ -206,17 +206,21 @@ fn status(p: Paint) -> El {
         .build(p)
 }
 
-/// Every push button side by side, then the live controls on the same right rail.
+/// Every push button side by side, then the live controls on the same right rail. Delete asks
+/// once, in place, before it acts.
 fn controls(s: &Studio, p: Paint) -> El {
     let c = &s.controls;
     let button = |key: &str, label: &str, variant: ButtonVariant, disabled: bool| {
-        Button::new(label)
-            .variant(variant)
-            .control_size(ControlSize::Large)
-            .disabled(disabled)
-            .build(p.k)
-            .key(key.to_owned())
+        let button =
+            Button::new(label).variant(variant).control_size(ControlSize::Large).disabled(disabled).build(p.k).key(key.to_owned());
+        if disabled { button } else { tactile_press(button, p) }
     };
+    let delete = ConfirmButton::new("button-delete", "Delete", c.delete_confirm, |s: &mut Studio| {
+        &mut s.controls.delete_confirm
+    })
+    .danger_at_rest(true)
+    .on_confirm(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Item deleted"), tx))
+    .build(p);
     let buttons = row()
         .key("buttons")
         .w_full()
@@ -228,15 +232,13 @@ fn controls(s: &Studio, p: Paint) -> El {
         .child(button("button-contrast", "Save", ButtonVariant::Contrast, false))
         .child(button("button-neutral", "Cancel", ButtonVariant::Neutral, false))
         .child(button("button-ghost", "Customize…", ButtonVariant::GhostMuted, false))
-        .child(button("button-danger", "Delete", ButtonVariant::Danger, false))
+        .child(delete)
         .child(button("button-disabled", "Disabled", ButtonVariant::Neutral, true));
 
-    let segmented = SegmentedControl::new(&SEGMENTS, Some(c.segment))
+    let segmented = Segmented::new("control-segmented", &SEGMENTS, Some(c.segment))
         .label("Segmented control")
-        .fit()
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.controls.segment = index)
-        .build(p.k)
-        .key("control-segmented");
+        .build(p);
     let percent = format!("{:.0}%", c.scale);
     let slider = row()
         .key("control-slider")
@@ -286,12 +288,13 @@ fn controls(s: &Studio, p: Paint) -> El {
 /// Toasts, the copy morph and the four callouts: everything that answers an action.
 fn feedback(s: &Studio, p: Paint) -> El {
     let trigger = |key: &str, label: &str, toast: fn() -> Toast| {
-        Button::new(label)
+        let button = Button::new(label)
             .variant(ButtonVariant::Neutral)
             .control_size(ControlSize::Small)
             .on_press_tx(move |s: &mut Studio, tx: &mut Tx| s.toast(toast(), tx))
             .build(p.k)
-            .key(key.to_owned())
+            .key(key.to_owned());
+        tactile_press(button, p)
     };
     let toast_triggers = row()
         .key("toast-triggers")
@@ -319,7 +322,7 @@ fn feedback(s: &Studio, p: Paint) -> El {
     .show_label(true)
     .build(p)
     // Its label ends on the rail; only the hover fill reaches past it.
-    .mr(-COPY_LABEL_TRAIL);
+    .mr(-LABEL_TRAIL);
 
     let callouts = col()
         .key("callouts")
@@ -366,6 +369,7 @@ fn empty_state(p: Paint) -> El {
         .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Would create a workspace"), tx))
         .build(p.k)
         .key("empty-create");
+    let create = tactile_press(create, p);
     let empty = EmptyState::new("empty-workspaces", &icons::FOLDER, "No saved workspaces yet")
         .description("Save a window's layout to come back to it later.")
         .action(create)

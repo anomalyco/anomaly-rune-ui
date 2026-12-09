@@ -1,12 +1,13 @@
 //! General: the app's launch and language, sync (with its timing and conflict rules behind one
 //! disclosure, and a copy-path button), the update channel, and privacy.
 
+use anomaly_rune_ui::motion::tactile_press;
 use anomaly_rune_ui::{
-    Channel, CopyButton, Paint, Picker, PickerOption, SettingsDisclosure, SettingsRow, SettingsSection, Toast, Tone,
-    page,
+    Channel, CopyButton, Paint, Picker, PickerOption, Segmented, SettingsDisclosure, SettingsRow, SettingsSection,
+    Toast, Tone, page,
 };
 use rune::{El, Tx};
-use rune_kit::{Button, ButtonVariant, ControlSize, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize};
 use rune_theme_opencode::icons;
 
 use crate::state::{CONFLICT_POLICIES, LANGUAGE_IDS, LANGUAGES, SYNC_INTERVALS, Studio};
@@ -28,11 +29,10 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
     let g = &s.general;
     let hi = |key: &str| s.search.is_highlighted(key);
 
-    let open_at = SegmentedControl::new(&["Last pane", "General", "Quick Jump"], Some(g.open_at))
-        .fit()
+    let open_at = Segmented::new("open-at-control", &["Last pane", "General", "Quick Jump"], Some(g.open_at))
+        .label("Open at launch")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.open_at = index)
-        .build(p.k)
-        .key("open-at-control");
+        .build(p);
     let languages = language_options();
     let language = Picker::new(
         "language",
@@ -95,17 +95,16 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
         .on_press_tx(|s: &mut Studio, tx: &mut Tx| s.toast(Toast::new("Would choose a folder"), tx))
         .build(p.k)
         .key("change");
+    let change = tactile_press(change, p);
 
-    let interval = SegmentedControl::new(&SYNC_INTERVALS, Some(g.sync_interval))
-        .fit()
+    let interval = Segmented::new("sync-interval-control", &SYNC_INTERVALS, Some(g.sync_interval))
+        .label("Frequency")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.sync_interval = index)
-        .build(p.k)
-        .key("sync-interval-control");
-    let conflict = SegmentedControl::new(&CONFLICT_POLICIES, Some(g.conflict_policy))
-        .fit()
+        .build(p);
+    let conflict = Segmented::new("conflict-policy-control", &CONFLICT_POLICIES, Some(g.conflict_policy))
+        .label("Conflicts")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| s.general.conflict_policy = index)
-        .build(p.k)
-        .key("conflict-policy-control");
+        .build(p);
     // The summary says what's set now, so the fold rarely needs opening.
     let summary = [SYNC_INTERVALS.get(g.sync_interval), CONFLICT_POLICIES.get(g.conflict_policy)]
         .into_iter()
@@ -148,15 +147,14 @@ pub fn render(s: &Studio, p: Paint, layer: &mut Vec<El>) -> El {
 
     let channels: Vec<&str> = Channel::ALL.iter().map(|c| c.label()).collect();
     let current = Channel::ALL.iter().position(|c| *c == g.channel);
-    let channel = SegmentedControl::new(&channels, current)
-        .fit()
+    let channel = Segmented::new("channel-control", &channels, current)
+        .label("Update channel")
         .on_pick(|s: &mut Studio, index, _: &mut Tx| {
             if let Some(channel) = Channel::ALL.get(index) {
                 s.general.channel = *channel;
             }
         })
-        .build(p.k)
-        .key("channel-control");
+        .build(p);
     let updates = SettingsSection::new("updates", "Updates").row(
         SettingsRow::new("channel", "Update channel")
             .icon(&icons::DOWNLOAD)
