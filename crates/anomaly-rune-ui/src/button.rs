@@ -21,10 +21,17 @@
 //!
 //! ```ignore
 //! Button::new("Save").tone(ButtonTone::Primary).on_press(|s: &mut App| s.save()).build(p)
+//! Button::new(if s.copied { "Copied" } else { "Copy password" })
+//!     .rolling("copy")
+//!     .help("Copy to the clipboard")
+//!     .shortcut("cmd+c")
+//!     .on_press(|s: &mut App, tx: &mut Tx| s.copy(tx))
+//!     .build(p)
 //! ```
 
-use rune::{Color, El, Icon, Shadow, Tx, TxHandler, icon, row, text};
-use rune_kit::{ButtonMetrics, ControlSize};
+use rune::{Color, El, Icon, IntoPressHandler, Shadow, Tx, TxHandler, icon, row, text};
+use rune_headless::format_shortcut;
+use rune_kit::{ButtonMetrics, ControlSize, RollingText};
 
 use crate::color::{mix_srgb, srgb};
 use crate::motion;
@@ -281,6 +288,20 @@ pub(crate) fn retune_kit(k: &mut rune_kit::Kit) {
     k.elevation = std::mem::take(&mut k.elevation).with_input(input);
 }
 
+/// The tooltip: the help, then the shortcut two spaces after it (or after the label when there's
+/// no help), as `rune_kit::Button` writes it.
+fn tooltip(help: Option<&str>, label: &str, shortcut: Option<&str>) -> Option<String> {
+    let help = help.filter(|h| !h.trim().is_empty());
+    let keys = shortcut.map(format_shortcut).filter(|k| !k.is_empty());
+    match (help, keys) {
+        (Some(help), Some(keys)) => Some(format!("{help}  {keys}")),
+        (None, Some(keys)) if !label.trim().is_empty() => Some(format!("{label}  {keys}")),
+        (None, Some(keys)) => Some(keys),
+        (Some(help), None) => Some(help.to_owned()),
+        (None, None) => None,
+    }
+}
+
 /// `layers` with every outer zero-blur edge (a spread ring, or a sliver offset above) moved
 /// inside the shape; soft drops and inset layers pass through untouched.
 pub fn inner_edges(layers: &[Shadow]) -> Vec<Shadow> {
@@ -312,6 +333,10 @@ pub struct Button {
     disabled: bool,
     min_width: Option<f32>,
     press: Option<TxHandler>,
+    rolling: Option<String>,
+    focusable: bool,
+    help: Option<String>,
+    shortcut: Option<String>,
 }
 
 impl Button {
@@ -326,6 +351,10 @@ impl Button {
             disabled: false,
             min_width: None,
             press: None,
+            rolling: None,
+            focusable: true,
+            help: None,
+            shortcut: None,
         }
     }
 
@@ -370,10 +399,42 @@ impl Button {
         self
     }
 
-    pub fn on_press<S: 'static>(self, f: impl Fn(&mut S) + 'static) -> Self {
-        self.on_press_handler(TxHandler::new(move |s: &mut S, _: &mut Tx| f(s)))
+    /// Shows the label through [`RollingText`] keyed `key`, so a label that changes ("Copy
+    /// password" → "Copied") rolls to its new text in the button's font and ink, and the
+    /// button's edges follow it. Under Reduce Motion the new label lands at once.
+    pub fn rolling(mut self, key: impl Into<String>) -> Self {
+        self.rolling = Some(key.into());
+        self
     }
 
+    /// Whether the button takes keyboard focus (`true` by default). A disabled button never
+    /// does, whatever this says.
+    pub fn focusable(mut self, focusable: bool) -> Self {
+        self.focusable = focusable;
+        self
+    }
+
+    /// A tooltip after the hover delay ([`El::help`]), also the accessible description.
+    pub fn help(mut self, text: impl Into<String>) -> Self {
+        self.help = Some(text.into());
+        self
+    }
+
+    /// The shortcut that does what the button does, as `rune_kit::Button::shortcut` takes it: a
+    /// display string (`"⌘L"`) or an accelerator (`"cmd+l"`). It is appended to the tooltip
+    /// ("Lock  ⌘L", or the label when there's no help) and read by assistive technology.
+    pub fn shortcut(mut self, keys: impl Into<String>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+
+    /// What a press does: `|s: &mut App| ...`, `|s: &mut App, tx: &mut Tx| ...` or a
+    /// [`TxHandler`], as [`El::on_press`] takes them.
+    pub fn on_press<M>(self, handler: impl IntoPressHandler<M>) -> Self {
+        self.on_press_handler(handler.into_tx_handler())
+    }
+
+    /// [`Self::on_press`] for a handler that needs the [`Tx`]; kept for existing callers.
     pub fn on_press_tx<S: 'static>(self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.on_press_handler(TxHandler::new(f))
     }
@@ -397,6 +458,15 @@ impl Button {
         if let Some(key) = self.key {
             el = el.key(key);
         }
+        if let Some(tip) = tooltip(self.help.as_deref(), &self.label, self.shortcut.as_deref()) {
+            el = el.help(tip);
+        }
+        if let Some(help) = self.help.filter(|h| !h.trim().is_empty()) {
+            el = el.description(help);
+        }
+        if let Some(keys) = self.shortcut.as_deref().map(format_shortcut).filter(|k| !k.is_empty()) {
+            el = el.shortcut_hint(keys);
+        }
         if let Some(width) = self.min_width {
             el = el.min_w(width);
         }
@@ -409,7 +479,20 @@ impl Button {
         if let Some(glyph) = self.icon {
             el = el.child(brighten(icon(glyph, size.glyph()).key("icon").color(m.icon).a11y_hidden()));
         }
-        el = el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden()));
+        el = match self.rolling {
+            Some(key) => {
+                let label = RollingText::new(key, self.label)
+                    .font(font)
+                    .color(m.ink)
+                    .reduced_motion(p.reduced_motion)
+                    .build(p.k)
+                    .a11y_hidden();
+                // The edges spring on the label's own curve, so the padding holds as it rolls.
+                let el = if p.reduced_motion { el } else { el.motion(RollingText::SPRING).width_leads() };
+                el.child(brighten(label))
+            }
+            None => el.child(brighten(text(self.label).key("label").font(font).color(m.ink).a11y_hidden())),
+        };
         if let Some(ink) = lit {
             el = el.hover_group().press_color(ink);
         }
@@ -418,7 +501,11 @@ impl Button {
         if self.disabled {
             return el.disabled(true).layer_opacity(DISABLED_ALPHA);
         }
-        let mut el = el.focusable(true).keyboard_focus_only().focus_ring(2.0, 0.0, p.k.c.border_focus);
+        let mut el = if self.focusable {
+            el.focusable(true).keyboard_focus_only().focus_ring(2.0, 0.0, p.k.c.border_focus)
+        } else {
+            el.focusable(false)
+        };
         if let Some(press) = self.press {
             el = el.on_press(press);
         }

@@ -321,6 +321,8 @@ fn typing_a_step_and_reopening_all_hand_the_highlight_back_to_the_keyboard() {
 
 struct Host {
     palette: PaletteState,
+    width: Option<f32>,
+    sticky: bool,
 }
 
 fn long_items() -> Vec<PaletteItem> {
@@ -329,19 +331,31 @@ fn long_items() -> Vec<PaletteItem> {
 
 fn host_view(s: &Host, _: &mut rune::Cx<Host>) -> rune::El {
     let p = crate::theme::Paint::new(true, crate::DensityProfile::Utility, 2.0);
-    let palette = CommandPalette::new(&s.palette, long_items(), |s: &mut Host| &mut s.palette, |_: &mut Host, _: &str, _: &mut rune::Tx| {});
+    let mut palette = CommandPalette::new(&s.palette, long_items(), |s: &mut Host| &mut s.palette, |_: &mut Host, _: &str, _: &mut rune::Tx| {})
+        .sticky_headings(s.sticky);
+    if let Some(width) = s.width {
+        palette = palette.width(width);
+    }
     rune::col().key("root").w_full().h_full().items_center().pt(40.0).child(palette.build(p))
 }
 
 fn host() -> rune::Runtime<Host> {
+    host_with(None, false)
+}
+
+fn host_with(width: Option<f32>, sticky: bool) -> rune::Runtime<Host> {
     let size = (800.0, 700.0);
     let init = || {
         let mut palette = PaletteState::default();
         palette.open();
-        Host { palette }
+        Host { palette, width: None, sticky: false }
     };
     let mut rt = rune::App::new(rune::AppSpec::new("Palette", size, init, host_view))
         .headless_runtime(size, rune::Env::new(true, 2.0));
+    rt.update(move |s, _| {
+        s.width = width;
+        s.sticky = sticky;
+    });
     rt.frame(0.0);
     rt
 }
@@ -411,6 +425,7 @@ struct FocusHost {
     pane: bool,
     pane_field: rune::TextEdit,
     restore_on_run: bool,
+    clear_on_escape: bool,
     ran: Vec<String>,
 }
 
@@ -457,6 +472,7 @@ fn focus_view(s: &FocusHost, _: &mut rune::Cx<FocusHost>) -> rune::El {
         CommandPalette::new(&s.palette, focus_items(), |s: &mut FocusHost| &mut s.palette, run_command)
             .focus_return("trigger")
             .restore_focus_on_run(s.restore_on_run)
+            .clear_query_on_escape(s.clear_on_escape)
             .mount(p, &mut layer);
         root = root.children(layer);
     }
@@ -470,10 +486,17 @@ struct FocusRig {
 
 impl FocusRig {
     fn new(restore_on_run: bool) -> Self {
+        Self::with(restore_on_run, false)
+    }
+
+    fn with(restore_on_run: bool, clear_on_escape: bool) -> Self {
         let size = (800.0, 700.0);
         let spec = rune::AppSpec::new("Palette focus", size, FocusHost::default, focus_view);
         let mut rt = rune::App::new(spec).headless_runtime(size, rune::Env::new(true, 2.0));
-        rt.update(move |s, _| s.restore_on_run = restore_on_run);
+        rt.update(move |s, _| {
+            s.restore_on_run = restore_on_run;
+            s.clear_on_escape = clear_on_escape;
+        });
         rt.frame(0.0);
         Self { rt, t: 0.0 }
     }
@@ -604,4 +627,103 @@ fn a_clicked_row_keeps_the_commands_focus_too() {
     rig.settle();
     assert!(!rig.rt.state.palette.is_open());
     assert!(rig.focused_within("target-input"), "{:?}", rig.focused());
+}
+// ---------------------------------------------------------------------------------------------
+// Options: a compact width, a two-step Esc and sticky group headings.
+
+fn frame_width(rt: &rune::Runtime<Host>) -> f32 {
+    match rt.elements().into_iter().find(|e| e.key.as_deref() == Some("palette")) {
+        Some(frame) => frame.rect[2],
+        None => panic!("the frame is drawn"),
+    }
+}
+
+#[test]
+fn width_sets_the_frames_widest_and_clamps_nonsense() {
+    assert_eq!(frame_width(&host()), WIDTH);
+    assert_eq!(frame_width(&host_with(Some(312.0), false)), 312.0);
+    assert_eq!(frame_width(&host_with(Some(440.0), false)), 440.0);
+    let state = PaletteState::default();
+    let palette = || CommandPalette::new(&state, items(), |s: &mut PaletteState| s, |_: &mut PaletteState, _: &str, _: &mut rune::Tx| {});
+    assert_eq!(palette().width(10.0).width, MIN_WIDTH);
+    assert_eq!(palette().width(5000.0).width, MAX_WIDTH);
+    assert_eq!(palette().width(f32::NAN).width, WIDTH);
+}
+
+#[test]
+fn escape_clears_a_typed_query_first_only_when_asked() {
+    let all = items();
+    let mut state = PaletteState::default();
+    state.open();
+    state.set_query("upd");
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, true), PaletteKey::Cleared);
+    assert!(state.is_open() && state.query().text.is_empty() && state.query().focused);
+    assert_eq!(state.selected(all.len()), Some(0));
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, true), PaletteKey::Close);
+    assert!(!state.is_open());
+
+    // Off (the default), Esc closes with the query still typed.
+    state.open();
+    state.set_query("upd");
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, false), PaletteKey::Close);
+
+    // In a step: clear, then pop, then close.
+    state.open();
+    state.push_step(PaletteStep::new("density", "Density", vec![]));
+    state.set_query("ut");
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, true), PaletteKey::Cleared);
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, true), PaletteKey::PopStep);
+    assert_eq!(state.key_clearing(&key(Key::Escape), &all, true), PaletteKey::Close);
+    assert!(!state.clear_query(), "nothing to clear");
+}
+
+#[test]
+fn a_two_step_escape_clears_then_closes_and_hands_focus_back() {
+    let mut rig = FocusRig::with(false, true);
+    rig.open_from_trigger();
+    rig.rt.update(|s, _| s.palette.set_query("do"));
+    rig.settle();
+    rig.press(Key::Escape);
+    assert!(rig.rt.state.palette.is_open(), "the first Esc only clears");
+    assert_eq!(rig.rt.state.palette.query().text, "");
+    let search = rig.focused();
+    assert!(search.as_deref().is_some_and(|p| p.contains("palette-search")), "the search keeps focus: {search:?}");
+    rig.press(Key::Escape);
+    assert!(!rig.rt.state.palette.is_open(), "Esc on an empty search closes");
+    assert_eq!(rig.focused().as_deref(), Some("root/trigger"));
+}
+
+#[test]
+fn sticky_headings_pin_on_an_opaque_fill_as_rows_scroll() {
+    let mut rt = host_with(None, true);
+    let heading = |rt: &rune::Runtime<Host>, label: &str| {
+        let key = format!("palette-heading-{label}");
+        match rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key.as_str())) {
+            Some(found) => found,
+            None => panic!("{key} is drawn"),
+        }
+    };
+    let first = heading(&rt, "Group 0");
+    assert_eq!(first.fill.a, 1.0, "an opaque fill, so rows never show through");
+    assert_eq!(first.stuck, 0.0, "nothing is stuck at rest");
+
+    let [x, y] = centre(&rt, 2);
+    rt.wheel(x, y, -120.0);
+    for i in 1..=40 {
+        rt.frame(f64::from(i) / 60.0);
+    }
+    let stuck: Vec<_> = (0..4).map(|g| heading(&rt, &format!("Group {g}"))).filter(|h| h.stuck > 0.0).collect();
+    assert_eq!(stuck.len(), 1, "one heading pins under the search line");
+    let scroll = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("palette-scroll"));
+    let top = scroll.map(|s| s.rect[1]).unwrap_or_default();
+    assert!((stuck[0].rect[1] - top).abs() < 1.0, "it sits at the list's top: {} vs {top}", stuck[0].rect[1]);
+
+    // Off, headings scroll away with their rows.
+    let mut plain = host_with(None, false);
+    assert_eq!(heading(&plain, "Group 0").fill.a, 0.0);
+    plain.wheel(x, y, -120.0);
+    for i in 1..=40 {
+        plain.frame(f64::from(i) / 60.0);
+    }
+    assert!((0..4).all(|g| heading(&plain, &format!("Group {g}")).stuck == 0.0));
 }

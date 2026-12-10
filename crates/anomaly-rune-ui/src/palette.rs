@@ -1,6 +1,7 @@
 //! ⌘K: a command palette over the window. Type to search every command by title, subtitle or
 //! alias, ↑↓ / Ctrl+N / Ctrl+P / PageUp / PageDown move, ↵ runs (or drills into a submenu step),
-//! Backspace on an empty query pops a step, and Esc closes.
+//! Backspace on an empty query pops a step, and Esc closes (or, with
+//! [`CommandPalette::clear_query_on_escape`], first clears what was typed).
 //!
 //! It opens and closes in the same frame and its highlight snaps from row to row, so a surface
 //! summoned many times a day never waits on an animation. It is lit like every modal.
@@ -11,8 +12,8 @@
 use std::rc::Rc;
 
 use rune::{
-    Anim, Color, El, PointerEvent, ScrollFade, ScrollSpec, Shadow, Span, Spring, TextStyle, Tx, WheelEvent, col, el,
-    icon, rich, row, text,
+    Anim, Color, El, PointerEvent, ScrollFade, ScrollSpec, Spring, TextStyle, Tx, WheelEvent, col, el, icon, rich,
+    row, text,
 };
 use rune_kit::{FieldMetrics, TextInput};
 
@@ -27,6 +28,9 @@ pub const PAD: f32 = 6.0;
 pub const ROW_RADIUS: f32 = FRAME_RADIUS - PAD;
 pub const ROW_H: f32 = 36.0;
 pub const WIDTH: f32 = 600.0;
+/// The narrowest and widest [`CommandPalette::width`] takes.
+pub const MIN_WIDTH: f32 = 280.0;
+pub const MAX_WIDTH: f32 = 960.0;
 /// A row's content inset inside its highlight, so icons sit `PAD + INSET` from the frame.
 const INSET: f32 = 10.0;
 const ICON: f32 = 16.0;
@@ -61,9 +65,12 @@ const _: () = assert!(CAP_H < ROW_H && FOOT_CAP_H < FOOT_H);
 const _: () = assert!(TITLE_RAIL == 42.0);
 
 mod rank;
+mod render;
 mod state;
 
 pub use rank::{Match, rank, rank_with_subtitle};
+pub use render::{highlight, palette_trigger};
+use render::{empty, footer, heading, inner_rim, rule};
 pub use state::{Hit, POINTER_SLOP, PaletteItem, PaletteKey, PaletteState, PaletteStep, RECENT, RECENT_LIMIT, search};
 
 /// A row's element key.
@@ -83,6 +90,9 @@ pub struct CommandPalette<S> {
     run: Run<S>,
     placeholder: String,
     landing: Rc<state::Landing>,
+    width: f32,
+    clear_on_escape: bool,
+    sticky_headings: bool,
 }
 
 impl<S: 'static> CommandPalette<S> {
@@ -99,6 +109,9 @@ impl<S: 'static> CommandPalette<S> {
             run: Rc::new(run),
             placeholder: "Search commands…".to_owned(),
             landing: Rc::default(),
+            width: WIDTH,
+            clear_on_escape: false,
+            sticky_headings: false,
         }
     }
 
@@ -121,6 +134,27 @@ impl<S: 'static> CommandPalette<S> {
     /// Also returns focus to the trigger after a command that asked for none (`false` by default).
     pub fn restore_focus_on_run(mut self, restore: bool) -> Self {
         Rc::make_mut(&mut self.landing).on_run = restore;
+        self
+    }
+
+    /// The frame's widest, clamped to [`MIN_WIDTH`]...[`MAX_WIDTH`] ([`WIDTH`] by default): a
+    /// compact palette in a small window or a popover.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = if width.is_finite() { width.clamp(MIN_WIDTH, MAX_WIDTH) } else { WIDTH };
+        self
+    }
+
+    /// Esc first clears a typed query and keeps the palette open; Esc on an empty query then
+    /// pops a step or closes as usual (`false` by default: Esc closes at once).
+    pub fn clear_query_on_escape(mut self, clear: bool) -> Self {
+        self.clear_on_escape = clear;
+        self
+    }
+
+    /// Pins each group's heading under the search line while its rows scroll (`false` by
+    /// default).
+    pub fn sticky_headings(mut self, sticky: bool) -> Self {
+        self.sticky_headings = sticky;
         self
     }
 
@@ -155,7 +189,7 @@ impl<S: 'static> CommandPalette<S> {
             if show_headings && !hit.section.is_empty() && section != Some(hit.section.as_str()) {
                 section = Some(hit.section.as_str());
                 headings += 1;
-                rows = rows.child(heading(p, &hit.section));
+                rows = rows.child(heading(p, &hit.section, self.sticky_headings));
             }
             rows = rows.child(self.row(p, active_items, at, hit, selected == Some(at)));
         }
@@ -172,13 +206,17 @@ impl<S: 'static> CommandPalette<S> {
             // A row the keyboard brings into view stops clear of the fade.
             scroll = scroll.scroll_fade(ScrollFade::strength(FADE).linear()).scroll_margin(FADE);
         }
+        if self.sticky_headings && headings > 0 {
+            // ...and of a heading stuck over the top.
+            scroll = scroll.scroll_margin(if fades { FADE.max(HEADING_H) } else { HEADING_H });
+        }
 
         let frame = col()
             .key("palette")
             .role("dialog")
             .label("Command palette")
             .w_full()
-            .max_w(WIDTH)
+            .max_w(self.width)
             .shrink()
             .min_h(0.0)
             .clip_rounded(FRAME_RADIUS)
@@ -204,6 +242,7 @@ impl<S: 'static> CommandPalette<S> {
             crumbs.last().map_or_else(|| self.placeholder.clone(), |step| step.placeholder.clone());
         let (access, items, run) = (Rc::clone(&self.access), Rc::clone(&self.items), Rc::clone(&self.run));
         let (edit, change, landing) = (Rc::clone(&self.access), Rc::clone(&self.access), Rc::clone(&self.landing));
+        let clear_on_escape = self.clear_on_escape;
         // The field pads its text by this much; pulling it back lands the text on the rail.
         let field_pad = k.metrics.field.unwrap_or_else(|| FieldMetrics::kit(k)).padding_x;
 
@@ -215,7 +254,7 @@ impl<S: 'static> CommandPalette<S> {
             .width(None)
             .on_edit(move |s: &mut S| edit(s).query_mut())
             .on_change(move |s: &mut S, _| change(s).query_changed())
-            .on_key(move |s: &mut S, ev, tx| match access(s).key(ev, &items) {
+            .on_key(move |s: &mut S, ev, tx| match access(s).key_clearing(ev, &items, clear_on_escape) {
                 PaletteKey::Pass => false,
                 PaletteKey::Moved { id, .. } => {
                     tx.local_only();
@@ -229,7 +268,7 @@ impl<S: 'static> CommandPalette<S> {
                     landing.ran(access(s).is_open(), tx);
                     true
                 }
-                PaletteKey::PopStep => {
+                PaletteKey::PopStep | PaletteKey::Cleared => {
                     tx.local_only();
                     tx.instant();
                     true
@@ -426,124 +465,6 @@ impl<S: 'static> CommandPalette<S> {
 pub fn list_height(rows: usize, headings: usize) -> f32 {
     let items = rows + headings;
     2.0 * PAD + rows as f32 * ROW_H + headings as f32 * HEADING_H + items.saturating_sub(1) as f32
-}
-
-/// A half-point ring just inside the shape.
-fn inner_rim(p: Paint, dark: f32, light: f32) -> Shadow {
-    Shadow { spread: 0.5, color: surface::tint(p, dark, light), inset: true, ..Shadow::default() }
-}
-
-fn heading(p: Paint, label: &str) -> El {
-    row()
-        .key(format!("palette-heading-{label}"))
-        .role("heading")
-        .level(3)
-        .w_full()
-        .h(HEADING_H)
-        .px(INSET)
-        .pb(6.0)
-        .items_end()
-        .child(text(label.to_owned()).font(p.tag()).color(p.faint()))
-}
-
-/// What the empty list means and the way out: a quieter search, or the step's way back.
-fn empty(p: Paint, in_step: bool) -> El {
-    let hint = if in_step {
-        "Try a different word, or press ⌫ to go back."
-    } else {
-        "Try a different or shorter word."
-    };
-    col()
-        .key("palette-empty")
-        .role("status")
-        .w_full()
-        .py(28.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(p.k.glyph.search, 20.0).key("glyph").color(p.k.c.icon_faint).mb(4.0).a11y_hidden())
-        .child(text("No matching commands").key("title").font(p.strong()).color(p.muted()))
-        .child(text(hint).key("hint").font(p.description()).color(p.faint()))
-}
-
-fn rule(p: Paint, key: &str) -> El {
-    el().key(key).w_full().h(p.hair.max(0.5)).fill(surface::tint(p, 0.07, 0.07)).a11y_hidden()
-}
-
-fn footer(p: Paint, count: usize, in_step: bool) -> El {
-    let hint = |key: &str, keys: &[&str], label: &str| {
-        row()
-            .key(key)
-            .gap(6.0)
-            .center_y()
-            .child(surface::mini_caps(p, "keys", keys, FOOT_CAP_H))
-            .child(text(label.to_owned()).font(p.meta()).color(p.muted()))
-    };
-    row()
-        .key("palette-foot")
-        .w_full()
-        .h(FOOT_H)
-        .px(PAD + INSET)
-        .gap(16.0)
-        .center_y()
-        .fill(surface::tint(p, 0.02, 0.02))
-        // With nothing listed there's nothing to move to or run.
-        .children((count > 0).then(|| hint("hint-move", &["↑", "↓"], "Navigate")))
-        .children((count > 0).then(|| hint("hint-run", &["↵"], "Run")))
-        .children(in_step.then(|| hint("hint-back", &["⌫"], "Back")))
-        .child(el().key("space").grow(1.0))
-        .child(
-            text(if count == 1 { "1 command".to_owned() } else { format!("{count} commands") })
-                .key("count")
-                .font(p.tabular(p.meta()))
-                .color(p.faint()),
-        )
-}
-
-/// Spans that brighten and embolden the matched characters of `title`.
-pub fn highlight(title: &str, indices: &[usize], color: Color) -> Vec<Span> {
-    let mut spans: Vec<Span> = Vec::new();
-    for (at, (byte, ch)) in title.char_indices().enumerate() {
-        if indices.binary_search(&at).is_err() {
-            continue;
-        }
-        let (start, end) = (byte as u32, (byte + ch.len_utf8()) as u32);
-        match spans.last_mut() {
-            Some(last) if last.end == start => last.end = end,
-            _ => spans.push(Span { start, end, color: Some(color), weight: Some(MATCH_WEIGHT), ..Span::default() }),
-        }
-    }
-    spans
-}
-
-/// The sidebar pill that opens the palette: a search glyph, a label and its keys.
-pub fn palette_trigger(p: Paint, key: &str, label: &str, keys: &[&str]) -> El {
-    let k = p.k;
-    let c = &k.c;
-    let pill = row()
-        .key(key.to_owned())
-        .role("button")
-        .label(label.to_owned())
-        .h(p.m.row_h_compact)
-        .pl(p.m.sidebar_px)
-        .pr(5.0)
-        .gap(8.0)
-        .center_y()
-        .focusable(true)
-        // A click opens the palette, which takes focus itself; no ring flashes on the pill.
-        .keyboard_focus_only()
-        .focus_ring(2.0, 0.0, c.border_focus)
-        .child(icon(k.glyph.search, 14.0).key("icon").color(c.icon_muted).a11y_hidden())
-        .child(
-            text(label.to_owned())
-                .key("label")
-                .font(p.row_title())
-                .color(p.muted())
-                .grow(1.0)
-                .truncate()
-                .a11y_hidden(),
-        )
-        .child(surface::mini_caps(p, "keys", keys, 18.0));
-    k.interactive(surface::control_field(pill, p, p.m.radii.md, false))
 }
 
 #[cfg(test)]

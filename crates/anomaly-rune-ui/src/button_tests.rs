@@ -272,3 +272,128 @@ fn builds_every_tone_size_and_state_in_both_appearances() {
         }
     }
 }
+// ---------------------------------------------------------------------------------------------
+// The builder: both press-handler forms, a rolling label, focus opt-out, help and a shortcut.
+
+#[derive(Default)]
+struct Rig {
+    plain: u32,
+    with_tx: u32,
+    legacy: u32,
+    copied: bool,
+}
+
+fn rig_view(s: &Rig, cx: &mut Cx<Rig>) -> El {
+    let p = Paint::new(true, DensityProfile::Utility, cx.env().scale);
+    let plain = Button::new("Plain").key("plain").on_press(|r: &mut Rig| r.plain += 1);
+    let with_tx = Button::new("With tx").key("with-tx").on_press(|r: &mut Rig, tx: &mut Tx| {
+        r.with_tx += 1;
+        tx.instant();
+    });
+    let legacy = Button::new("Legacy").key("legacy").on_press_tx(|r: &mut Rig, _: &mut Tx| r.legacy += 1);
+    let handler = Button::new("Handler").key("handler").on_press(TxHandler::new(|r: &mut Rig, _: &mut Tx| r.plain += 10));
+    let label = if s.copied { "Copied" } else { "Copy password" };
+    let copy = Button::new(label).key("copy").rolling("copy-label").on_press(|r: &mut Rig| r.copied = true);
+    let quiet = Button::new("Quiet").key("quiet").focusable(false).on_press(|r: &mut Rig| r.plain += 100);
+    let locked = Button::new("Off").key("locked").focusable(true).disabled(true);
+    let lock = Button::new("Lock").key("lock").help("Lock the vault").shortcut("cmd+l");
+    let search = Button::new("Search").key("search").shortcut("cmd+k");
+    let hint = Button::new("Info").key("hint").help("Only help");
+    col()
+        .key("root")
+        .padding(20.0)
+        .gap(4.0)
+        .children([plain, with_tx, legacy, handler, copy, quiet, locked, lock, search, hint].map(|b| b.build(p)))
+}
+
+fn rig() -> Runtime<Rig> {
+    let size = (360.0, 480.0);
+    let spec = AppSpec::new("button builder", size, Rig::default, rig_view);
+    let mut rt = App::new(spec).headless_runtime(size, Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn rig_info(rt: &Runtime<Rig>, key: &str) -> rune::ElementInfo {
+    match rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)) {
+        Some(found) => found,
+        None => panic!("no element keyed {key}"),
+    }
+}
+
+#[test]
+fn on_press_takes_a_state_closure_a_tx_closure_or_a_handler_and_on_press_tx_still_works() {
+    let mut rt = rig();
+    let mut t = 0.0;
+    for key in ["plain", "with-tx", "legacy", "handler"] {
+        rt.click(key);
+        t += 0.1;
+        rt.frame(t);
+    }
+    assert_eq!((rt.state.plain, rt.state.with_tx, rt.state.legacy), (11, 1, 1));
+}
+
+#[test]
+fn a_rolling_label_rolls_in_place_of_the_plain_label() {
+    let mut rt = rig();
+    let has = |rt: &Runtime<Rig>, path: &str| rt.elements().into_iter().any(|e| e.path == path);
+    assert!(has(&rt, "root/copy/copy-label"), "the label is the rolling text");
+    assert!(!has(&rt, "root/copy/label"), "no plain label beside it");
+    assert_eq!(rig_info(&rt, "copy").label.as_deref(), Some("Copy password"));
+    let ink = ButtonTone::Neutral.material(Paint::new(true, DensityProfile::Utility, 2.0)).ink;
+    let glyphs: Vec<_> = rt.elements().into_iter().filter(|e| e.path.starts_with("root/copy/copy-label/")).collect();
+    assert!(!glyphs.is_empty() && glyphs.iter().all(|e| e.text_color.is_none_or(|c| c == ink)), "in the tone's ink");
+
+    rt.click("copy");
+    for i in 1..=40 {
+        rt.frame(0.1 + f64::from(i) / 60.0);
+    }
+    assert!(rt.state.copied);
+    assert_eq!(rig_info(&rt, "copy").label.as_deref(), Some("Copied"), "the button says its new label");
+    assert!(has(&rt, "root/copy/copy-label"));
+}
+
+#[test]
+fn a_rolling_label_builds_under_reduce_motion_in_every_tone() {
+    for reduced in [false, true] {
+        let p = Paint::new(true, DensityProfile::Utility, 2.0).with_reduced_motion(reduced);
+        for tone in ButtonTone::ALL {
+            let _ = Button::new("Copied").tone(tone).rolling("roll").on_press(|_: &mut Rig| {}).build(p);
+        }
+    }
+}
+
+#[test]
+fn focusable_false_keeps_a_live_button_out_of_focus_but_pressable() {
+    let mut rt = rig();
+    assert!(!rig_info(&rt, "quiet").focusable, "opted out of keyboard focus");
+    assert!(rig_info(&rt, "plain").focusable, "focusable by default");
+    assert!(!rig_info(&rt, "locked").focusable, "a disabled button never takes focus");
+    rt.click("quiet");
+    rt.frame(0.1);
+    assert_eq!(rt.state.plain, 100, "it still presses");
+}
+
+#[test]
+fn help_and_shortcut_make_the_tooltip_and_the_description() {
+    let rt = rig();
+    let keys = format_shortcut("cmd+l");
+    assert!(!keys.is_empty() && keys != "cmd+l", "an accelerator is written as the platform shows it");
+    let lock = rig_info(&rt, "lock");
+    assert_eq!(lock.help, Some(format!("Lock the vault  {keys}")));
+    assert_eq!(lock.description.as_deref(), Some("Lock the vault"));
+    let search = rig_info(&rt, "search");
+    assert_eq!(search.help, Some(format!("Search  {}", format_shortcut("cmd+k"))), "the label stands in for help");
+    assert_eq!(search.description, None);
+    let hint = rig_info(&rt, "hint");
+    assert_eq!((hint.help.as_deref(), hint.description.as_deref()), (Some("Only help"), Some("Only help")));
+    assert_eq!(rig_info(&rt, "plain").help, None, "no tooltip unless asked");
+}
+
+#[test]
+fn tooltip_skips_blank_parts() {
+    assert_eq!(tooltip(None, "Save", None), None);
+    assert_eq!(tooltip(Some("  "), "Save", None), None);
+    assert_eq!(tooltip(Some("Saves it"), "Save", Some(" ")), Some("Saves it".to_owned()));
+    assert_eq!(tooltip(None, "", Some("⌘S")), Some("⌘S".to_owned()));
+}

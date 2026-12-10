@@ -150,6 +150,9 @@ pub enum PaletteKey {
     Run(String),
     /// Popped one drill-down step back toward the root list.
     PopStep,
+    /// Esc emptied the search and the palette stays open
+    /// ([`super::CommandPalette::clear_query_on_escape`]).
+    Cleared,
     /// The palette closed.
     Close,
 }
@@ -342,6 +345,24 @@ impl PaletteState {
         let active = self.active_items(items);
         let recents = if self.steps.is_empty() { self.recents.as_slice() } else { &[] };
         search(active, &self.query.text, recents)
+    }
+
+    /// Empties a typed search, the highlight back on the top row. Returns whether there was one.
+    pub fn clear_query(&mut self) -> bool {
+        if self.query.text.is_empty() {
+            return false;
+        }
+        self.set_query("");
+        true
+    }
+
+    /// [`Self::key`], except that with `clear_on_escape` Esc first empties a typed search
+    /// ([`PaletteKey::Cleared`]); on an empty one it pops a step or closes as usual.
+    pub fn key_clearing(&mut self, ev: &KeyEvent, items: &[PaletteItem], clear_on_escape: bool) -> PaletteKey {
+        if clear_on_escape && ev.key == Key::Escape && self.clear_query() {
+            return PaletteKey::Cleared;
+        }
+        self.key(ev, items)
     }
 
     /// Handles one key event while the search has focus.
