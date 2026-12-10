@@ -448,7 +448,7 @@ pub fn caption(p: Paint, copy: impl Into<String>) -> El {
 /// A settings page: its sections, `section_gap` apart. Picking another pane swaps the page on the
 /// next frame: the old one never lingers, fading, over the new one's words.
 pub fn page(p: Paint, key: impl Into<String>, sections: impl IntoIterator<Item = El>) -> El {
-    col().key(key).gap(p.m.section_gap).transition(Transition::none()).children(sections)
+    col().key(key.into()).gap(p.m.section_gap).transition(Transition::none()).children(sections)
 }
 
 #[cfg(test)]

@@ -284,7 +284,7 @@ pub fn well(p: Paint, el: El, radius: f32) -> El {
 /// The recess a chord's keys rest in. The well clips its keys, so while it springs to a new
 /// chord's width they never poke out.
 pub fn tray(p: Paint, key: impl Into<String>, size: KeySize, keys: impl IntoIterator<Item = El>) -> El {
-    well(p, row().key(key).padding(KEYS.tray_pad).gap(KEYS.gap).center_y(), size.tray_radius()).children(keys)
+    well(p, row().key(key.into()).padding(KEYS.tray_pad).gap(KEYS.gap).center_y(), size.tray_radius()).children(keys)
 }
 
 /// A chord's keys at rest in one tray. Keys a new chord adds rise into the well and keys it drops
@@ -326,7 +326,7 @@ pub fn tray_held(p: Paint, key: impl Into<String>, size: KeySize, keys: &[Held])
 /// Quiet copy in a tray's slot, as tall as a tray so swapping it for keys never moves the row.
 pub fn tray_placeholder(p: Paint, key: impl Into<String>, size: KeySize, copy: &str) -> El {
     row()
-        .key(key)
+        .key(key.into())
         .h(size.tray_h())
         .px(8.0)
         .center()
@@ -339,7 +339,7 @@ pub fn tray_empty(p: Paint, key: impl Into<String>, size: KeySize, copy: &str) -
     let k = p.k;
     let outline = if k.dark { k.light(0.2) } else { k.dark_a(0.2) };
     row()
-        .key(key)
+        .key(key.into())
         .h(size.tray_h())
         .px(10.0)
         .center()

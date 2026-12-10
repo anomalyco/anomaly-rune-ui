@@ -148,10 +148,10 @@ pub fn nav_group(p: Paint, key: impl Into<String>, label: &str) -> El {
     if p.layout.compact_nav {
         // Tabs read as one strip; the groups' labels only sort the sidebar's list. It gives back
         // the strip's gap after it, so it takes no room at all.
-        return el().key(key).w(0.0).h(0.0).mr(-TAB_GAP).a11y_hidden();
+        return el().key(key.into()).w(0.0).h(0.0).mr(-TAB_GAP).a11y_hidden();
     }
     text(label.to_owned())
-        .key(key)
+        .key(key.into())
         .role("heading")
         .level(3)
         .font(p.tag())
