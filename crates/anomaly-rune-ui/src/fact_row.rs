@@ -21,9 +21,11 @@
 //!     .build(p)
 //! ```
 
+use std::rc::Rc;
 use std::time::Duration;
 
-use rune::{El, TextStyle, Tx, TxHandler, col, el, icon, row, text};
+use rune::{El, TextEdit, TextStyle, Tx, TxHandler, col, el, icon, row, text};
+use rune_kit::TextInput;
 
 use crate::copy::{self, CopyButton, CopyButtonState};
 use crate::motion;
@@ -54,6 +56,17 @@ const SECS_W: f32 = 20.0;
 const CODE_SIZE: f32 = 15.0;
 const CODE_LINE: f32 = 20.0;
 
+/// What a row's copy button does once it has copied: `Plain` leaves the button's write,
+/// `Secret` makes it a [`Tx::copy_secret`], and `Custom` does that and then hands over.
+enum CopyKind<S> {
+    Plain,
+    Secret,
+    Custom(OnCopy<S>),
+}
+
+/// A caller's copy step: `f(state, secret, tx)`.
+type OnCopy<S> = Rc<dyn Fn(&mut S, &str, &mut Tx)>;
+
 /// A row's copy button: what it copies, and the button once the row knows its paint.
 struct CopyAction {
     value: String,
@@ -64,17 +77,22 @@ impl CopyAction {
     fn new<S: 'static>(
         label: &str,
         value: String,
-        concealed: bool,
+        kind: CopyKind<S>,
         state: &CopyButtonState,
         access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
     ) -> Self {
         let mut button = CopyButton::new("copy", value.clone(), state, access).label(format!("Copy {label}"));
-        if concealed {
+        if !matches!(kind, CopyKind::Plain) {
             // Replaces the button's plain write in the same change: kept out of clipboard
-            // histories and cleared once it has sat there a while.
+            // histories and cleared once it has sat there a while. A custom handler runs after,
+            // so its own write (last in the change) wins, and one that writes nothing still
+            // leaves a concealed copy, never a plain one.
             let secret = value.clone();
-            button = button.on_copy(move |_: &mut S, tx: &mut Tx| {
+            button = button.on_copy(move |s: &mut S, tx: &mut Tx| {
                 let _held = tx.copy_secret(secret.clone(), SECRET_CLEAR_AFTER);
+                if let CopyKind::Custom(f) = &kind {
+                    f(s, &secret, tx);
+                }
             });
         }
         Self { value, build: Box::new(move |p| button.build(p)) }
@@ -183,7 +201,7 @@ impl FactRow {
         access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
         copy_text: impl Into<String>,
     ) -> Self {
-        self.copy = Some(CopyAction::new(&self.label, copy_text.into(), false, state, access));
+        self.copy = Some(CopyAction::new(&self.label, copy_text.into(), CopyKind::Plain, state, access));
         self
     }
 
@@ -215,6 +233,7 @@ pub struct SecretRow {
     toggle: Option<TxHandler>,
     trailing: Vec<El>,
     copy: Option<CopyAction>,
+    secure: Option<TextEdit>,
 }
 
 impl SecretRow {
@@ -228,7 +247,16 @@ impl SecretRow {
             toggle: None,
             trailing: Vec::new(),
             copy: None,
+            secure: None,
         }
+    }
+
+    /// Shows the value in a read-only secure [`TextInput`] over `edit` (which holds the secret)
+    /// instead of a text node, so no plain text node ever carries it: the field masks it until
+    /// revealed and keeps it out of the accessibility tree. [`Self::group`] doesn't apply.
+    pub fn secure_edit(mut self, edit: &TextEdit) -> Self {
+        self.secure = Some(edit.clone());
+        self
     }
 
     /// Spaces a revealed value into groups of `size` characters ("ABCD EFGH IJ") so a long key
@@ -262,7 +290,29 @@ impl SecretRow {
         state: &CopyButtonState,
         access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
     ) -> Self {
-        self.copy = Some(CopyAction::new(&self.label, self.value.clone(), true, state, access));
+        self.copy = Some(CopyAction::new(&self.label, self.value.clone(), CopyKind::Secret, state, access));
+        self
+    }
+
+    /// [`Self::copy`] with your own copy step: `on_copy(state, secret, tx)` runs after the row's
+    /// concealed write, with the same button and copied state. Write the secret again there (a
+    /// [`Tx::copy_secret`] on your own clear timer) to replace the row's in the same change, and
+    /// log it; a handler that writes nothing keeps the row's concealed copy.
+    ///
+    /// ```ignore
+    /// .copy_with(&s.copy_pw, |s: &mut App| &mut s.copy_pw, |s: &mut App, secret, tx| {
+    ///     let _held = tx.copy_secret(secret, s.clear_after);
+    ///     s.activity.copied("Password");
+    /// })
+    /// ```
+    pub fn copy_with<S: 'static>(
+        mut self,
+        state: &CopyButtonState,
+        access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
+        on_copy: impl Fn(&mut S, &str, &mut Tx) + 'static,
+    ) -> Self {
+        let kind = CopyKind::Custom(Rc::new(on_copy));
+        self.copy = Some(CopyAction::new(&self.label, self.value.clone(), kind, state, access));
         self
     }
 
@@ -282,7 +332,11 @@ impl SecretRow {
 
     pub fn build(self, p: Paint) -> El {
         let shown = self.shown();
-        let value = if self.revealed {
+        let value = if let Some(edit) = &self.secure {
+            let style = if self.revealed { p.tabular(p.mono()) } else { p.row_title() };
+            let field = TextInput::new(edit).secure().revealed(self.revealed).read_only(true).plain();
+            field.width(None).text_style(style).label(self.label.clone()).build(p.k).key("value")
+        } else if self.revealed {
             value_text(shown, p.tabular(p.mono()), p.text(), true)
         } else {
             // Read as hidden, never as a run of bullets.
@@ -374,7 +428,7 @@ impl OtpRow {
         access: impl for<'a> Fn(&'a mut S) -> &'a mut CopyButtonState + 'static,
     ) -> Self {
         let raw: String = self.code.chars().filter(|c| !c.is_whitespace()).collect();
-        self.copy = Some(CopyAction::new(&self.label, raw, false, state, access));
+        self.copy = Some(CopyAction::new(&self.label, raw, CopyKind::Plain, state, access));
         self
     }
 

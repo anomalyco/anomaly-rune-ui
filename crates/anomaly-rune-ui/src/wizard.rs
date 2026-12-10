@@ -17,12 +17,14 @@
 //!     .hovering(s.drag_over)
 //!     .tip("1Password 8", "File › Export › 1PUX")
 //!     .action("Choose File…", |s: &mut App| s.pick_file())
+//!     .secondary_action("Cancel", |s: &mut App| s.cancel_import())
+//!     .rolling_title("import-title") // "Drop passwords to import" → "Reading file…" rolls in place
 //!     .build(p)
 //! ```
 
 use rune::{Align, Color, El, Icon, Tx, TxHandler, col, el, icon, row, text};
 
-use crate::button::{Button, DISABLED_ALPHA};
+use crate::button::{Button, ButtonTone, DISABLED_ALPHA};
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::Paint;
 
@@ -138,6 +140,11 @@ const GLYPH: f32 = 20.0;
 const WELL_GAP: f32 = 12.0;
 const COPY_GAP: f32 = 4.0;
 const ACTION_GAP: f32 = 16.0;
+/// Between the secondary and the primary action.
+const BUTTON_GAP: f32 = 8.0;
+/// The primary and secondary actions' element keys unless [`DropZone::action_key`] says otherwise.
+pub const ACTION_KEY: &str = "action";
+pub const SECONDARY_ACTION_KEY: &str = "secondary-action";
 /// The words' measure.
 pub const MEASURE: f32 = 320.0;
 /// A file dragged over: the accent's wash as `(dark, light)`, and its rim's `(strong, quiet)` edges.
@@ -184,6 +191,9 @@ pub struct DropZone {
     disabled: bool,
     tips: Vec<(String, String)>,
     action: Option<(String, TxHandler)>,
+    action_key: Option<String>,
+    secondary: Option<(String, TxHandler)>,
+    rolling: Option<String>,
 }
 
 impl DropZone {
@@ -197,6 +207,9 @@ impl DropZone {
             disabled: false,
             tips: Vec::new(),
             action: None,
+            action_key: None,
+            secondary: None,
+            rolling: None,
         }
     }
 
@@ -240,26 +253,74 @@ impl DropZone {
         self
     }
 
+    /// The primary action's element key ([`ACTION_KEY`] by default), for a view with more than
+    /// one zone or a test that presses it by name.
+    pub fn action_key(mut self, key: impl Into<String>) -> Self {
+        self.action_key = Some(key.into());
+        self
+    }
+
+    /// A quiet button beside the action ("Cancel"), keyed [`SECONDARY_ACTION_KEY`].
+    pub fn secondary_action<S: 'static>(self, label: impl Into<String>, f: impl Fn(&mut S) + 'static) -> Self {
+        self.secondary_action_tx(label, move |s: &mut S, _: &mut Tx| f(s))
+    }
+
+    pub fn secondary_action_tx<S: 'static>(mut self, label: impl Into<String>, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.secondary = Some((label.into(), TxHandler::new(f)));
+        self
+    }
+
+    /// Sets the title as a [`rune_kit::RollingText`] keyed `key`, so a new phase's title ("Drop
+    /// passwords to import" → "Reading file…") rolls in place; it lands at once under Reduce
+    /// Motion. `key` names the label across frames: keep it stable and unique in the window.
+    pub fn rolling_title(mut self, key: impl Into<String>) -> Self {
+        self.rolling = Some(key.into());
+        self
+    }
+
     /// Whether it shows a file dragged over it: hovering and not disabled.
     pub fn lit(&self) -> bool {
         self.hovering && !self.disabled
     }
 
-    pub fn build(self, p: Paint) -> El {
+    /// The action under the copy, with the quiet secondary before it when there is one.
+    fn actions(&mut self, p: Paint) -> Option<El> {
+        let disabled = self.disabled;
+        let key = self.action_key.take().unwrap_or_else(|| ACTION_KEY.to_owned());
+        let primary = self.action.take().map(|(label, press)| {
+            Button::new(label).key(key).disabled(disabled).on_press_handler(press).build(p)
+        });
+        let secondary = self.secondary.take().map(|(label, press)| {
+            let button = Button::new(label).key(SECONDARY_ACTION_KEY).tone(ButtonTone::GhostMuted);
+            button.disabled(disabled).on_press_handler(press).build(p)
+        });
+        let buttons = match (secondary, primary) {
+            (None, primary) => primary?,
+            (Some(secondary), primary) => {
+                row().key("actions").gap(BUTTON_GAP).center_y().child(secondary).children(primary)
+            }
+        };
+        Some(buttons.mt(ACTION_GAP - WELL_GAP))
+    }
+
+    pub fn build(mut self, p: Paint) -> El {
         let lit = self.lit();
         let colors = DropZoneColors::of(p, lit);
         let glyph = self.icon.unwrap_or(&rune_kit::glyphs::FILE);
         let well = el().key("well").size(WELL, WELL).center().radius(WELL_RADIUS).continuous_corners();
         let well = well.fill(colors.well).a11y_hidden().child(icon(glyph, GLYPH).key("glyph").color(colors.glyph));
-        let title = text(self.title.clone()).key("title").font(p.strong()).color(p.text()).wrap().align(Align::Center);
+        let title = match self.rolling.take() {
+            Some(key) => {
+                let title = rune_kit::RollingText::new(key, self.title.clone()).font(p.strong()).color(p.text());
+                title.reduced_motion(p.reduced_motion).build(p.k)
+            }
+            None => text(self.title.clone()).key("title").font(p.strong()).color(p.text()).wrap().align(Align::Center),
+        };
         let subtitle = self.subtitle.clone().map(|copy| {
             text(copy).key("subtitle").font(p.description()).color(p.muted()).wrap().align(Align::Center)
         });
         let copy = col().key("copy").max_w(MEASURE).gap(COPY_GAP).items_center().child(title).children(subtitle);
-        let action = self.action.map(|(label, press)| {
-            let button = Button::new(label).key("action").disabled(self.disabled);
-            button.on_press_handler(press).build(p).mt(ACTION_GAP - WELL_GAP)
-        });
+        let action = self.actions(p);
         let tips = (!self.tips.is_empty()).then(|| tips(p, &self.tips));
         let (top, bottom) = colors.rim;
         let mut zone = col()

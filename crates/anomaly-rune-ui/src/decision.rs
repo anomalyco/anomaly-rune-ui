@@ -18,7 +18,6 @@
 
 use std::rc::Rc;
 
-use rune::machine::{Attempt, Effects, Seq};
 use rune::{Color, El, Icon, Key, KeyEvent, Shadow, Tx, TxHandler, col, el, icon, row, text};
 use rune_headless::Dialog;
 
@@ -28,121 +27,13 @@ use crate::status_pill::StatusPill;
 use crate::surface::{self, SurfaceLevel};
 use crate::theme::{MODAL, ModalWidth, Paint, Tone};
 
-/// How long a fresh prompt ignores approval, in seconds on [`Tx::clock`]: longer than a double
-/// click or a key's auto-repeat delay, short enough that nobody waits on it.
-pub const DEFAULT_SETTLE_SECS: f64 = 0.4;
+mod settle;
 
-/// Where a [`SettleGuard`] stands: no prompt, a prompt settling until `ready_at` (seconds on
-/// [`Tx::clock`]), or a prompt that has been still long enough to answer.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum SettlePhase {
-    #[default]
-    Idle,
-    Armed { attempt: Attempt, ready_at: f64 },
-    Ready,
-}
-
-/// What happens to a [`SettleGuard`]: a prompt appears or changes, its timer comes due, it goes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SettleEvent {
-    Arm { now: f64 },
-    Due { attempt: Attempt, now: f64 },
-    Reset,
-}
-
-/// What a [`SettleGuard`] asks of its caller: wake the window then ([`Tx::wake_at`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum SettleEffect {
-    WakeAt(f64),
-}
-
-/// Click armor for a prompt: approval stays off until the prompt has been on screen for its
-/// settle duration. A timer whose attempt the guard no longer holds changes nothing.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SettleGuard {
-    phase: SettlePhase,
-    seq: Seq,
-    secs: f64,
-}
-
-impl Default for SettleGuard {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl SettleGuard {
-    /// An idle guard that settles for [`DEFAULT_SETTLE_SECS`].
-    pub fn new() -> Self {
-        Self { phase: SettlePhase::Idle, seq: Seq::default(), secs: DEFAULT_SETTLE_SECS }
-    }
-
-    /// An idle guard that settles for `secs`; a negative or non-finite duration keeps the default.
-    pub fn with_duration(secs: f64) -> Self {
-        let secs = if secs.is_finite() && secs >= 0.0 { secs } else { DEFAULT_SETTLE_SECS };
-        Self { secs, ..Self::new() }
-    }
-
-    pub fn phase(&self) -> SettlePhase {
-        self.phase
-    }
-
-    /// The one transition. Arming starts a fresh attempt; a clock that isn't finite leaves it idle.
-    pub fn step(&mut self, event: SettleEvent) -> Effects<SettleEffect> {
-        match (self.phase, event) {
-            (_, SettleEvent::Arm { now }) if !now.is_finite() => self.phase = SettlePhase::Idle,
-            (_, SettleEvent::Arm { now }) => {
-                let (attempt, ready_at) = (self.seq.next(), now + self.secs);
-                self.phase = SettlePhase::Armed { attempt, ready_at };
-                return Effects::one(SettleEffect::WakeAt(ready_at));
-            }
-            (SettlePhase::Armed { attempt, ready_at }, SettleEvent::Due { attempt: due, now })
-                if attempt == due && now >= ready_at =>
-            {
-                self.phase = SettlePhase::Ready;
-            }
-            (_, SettleEvent::Reset) => self.phase = SettlePhase::Idle,
-            _ => {}
-        }
-        Effects::none()
-    }
-
-    /// A prompt appeared at `now`: pass the returned [`SettleEffect::WakeAt`] to [`Tx::wake_at`].
-    pub fn arm(&mut self, now: f64) -> Effects<SettleEffect> {
-        self.step(SettleEvent::Arm { now })
-    }
-
-    /// [`Self::arm`] at [`Tx::clock`], carrying its wake out.
-    pub fn arm_tx(&mut self, tx: &mut Tx) {
-        self.arm(tx.clock()).into_iter().for_each(|SettleEffect::WakeAt(due)| tx.wake_at(due));
-    }
-
-    /// Feeds the current attempt's timer at `now`. Returns `true` only as the guard becomes
-    /// ready, so a poll hook built on it asks for one frame.
-    pub fn tick(&mut self, now: f64) -> bool {
-        let SettlePhase::Armed { attempt, .. } = self.phase else { return false };
-        let _ = self.step(SettleEvent::Due { attempt, now });
-        self.is_ready()
-    }
-
-    /// The prompt went away.
-    pub fn reset(&mut self) {
-        let _ = self.step(SettleEvent::Reset);
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.phase == SettlePhase::Ready
-    }
-
-    /// Seconds until approval opens: the whole duration while idle, none once ready.
-    pub fn remaining(&self, now: f64) -> f64 {
-        match self.phase {
-            SettlePhase::Armed { ready_at, .. } if now.is_finite() => (ready_at - now).clamp(0.0, self.secs),
-            SettlePhase::Idle | SettlePhase::Armed { .. } => self.secs,
-            SettlePhase::Ready => 0.0,
-        }
-    }
-}
+pub use settle::DEFAULT_SETTLE_SECS;
+pub use settle::SettleEffect;
+pub use settle::SettleEvent;
+pub use settle::SettleGuard;
+pub use settle::SettlePhase;
 
 // `ModalPanel`'s rhythm: room above the title and under the body (with, without a footer), the
 // footer's padding and gap, its tray as `(dark, light)` black, the emblem and its gap.
@@ -153,7 +44,9 @@ const TRAY: (f32, f32) = (0.16, 0.028);
 const EMBLEM: (f32, f32) = (34.0, 14.0);
 /// Hairlines: a whisper of white in dark, of black on paper.
 pub const HAIRLINE: f32 = 0.06;
-/// A fact's label column.
+/// A fact's label column: as wide as the card's widest label, held inside this range, and its
+/// width when there is nothing to measure.
+pub const FACT_LABEL_RANGE: (f32, f32) = (64.0, 148.0);
 const FACT_LABEL_W: f32 = 104.0;
 /// The unverified well's sunk ground as `(dark, light)` black, and the most lines it shows.
 pub const WELL: (f32, f32) = (0.18, 0.035);
@@ -225,12 +118,15 @@ pub struct DecisionCard {
     selected: Option<String>,
     select: Option<Wire>,
     footer_lead: Option<El>,
+    extras: Vec<El>,
     approve_label: Option<String>,
     approve_tone: Option<ButtonTone>,
     approve: Option<TxHandler>,
     deny_label: Option<String>,
     deny: Option<TxHandler>,
     settle_ready: Option<bool>,
+    unfocused: bool,
+    focus_arm: Option<TxHandler>,
 }
 
 impl DecisionCard {
@@ -260,6 +156,9 @@ impl DecisionCard {
         deny_label(impl Into<String>) => Some(deny_label.into());
         /// Whether the prompt has settled ([`SettleGuard::is_ready`]); approval stays off until then.
         settle_ready(bool) => Some(settle_ready);
+        /// Whether the prompt's window lacks focus. With [`Self::on_focus_arm`], a press on
+        /// approve then focuses and arms instead of answering; without it, nothing changes.
+        unfocused(bool) => unfocused;
     }
 
     /// A leading emblem: `glyph` on a squircle washed in `tone`, as a modal's.
@@ -321,6 +220,38 @@ impl DecisionCard {
         self
     }
 
+    /// What a press on approve does while [`Self::unfocused`]: `f(state, tx)` (focus the window,
+    /// arm its [`SettleGuard`]) in place of [`Self::on_approve`]. Approve stays pressable rather
+    /// than dimmed, so an unfocused prompt never looks dead; the press after the settle answers.
+    ///
+    /// ```ignore
+    /// .settle_ready(s.guard.is_ready())
+    /// .unfocused(!s.focused)
+    /// .on_focus_arm(|s: &mut App, tx| { tx.focus_window(); s.guard.arm_tx(tx) })
+    /// ```
+    pub fn on_focus_arm<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.focus_arm = Some(TxHandler::new(f));
+        self
+    }
+
+    /// [`Self::unfocused`] and [`Self::on_focus_arm`] in one: for a card built only while its
+    /// window is unfocused.
+    pub fn arm_on_unfocused_approve<S: 'static>(self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
+        self.unfocused(true).on_focus_arm(f)
+    }
+
+    /// Another footer button, between deny and approve ("Allow 15 min"). Several stack in order.
+    pub fn extra_action(mut self, action: El) -> Self {
+        self.extras.push(action);
+        self
+    }
+
+    /// [`Self::extra_action`] for each of `actions`.
+    pub fn extra_actions(mut self, actions: impl IntoIterator<Item = El>) -> Self {
+        self.extras.extend(actions);
+        self
+    }
+
     /// The safe answer: `f(state, tx)`. Escape on the card gives it too.
     pub fn on_deny<S: 'static>(mut self, f: impl Fn(&mut S, &mut Tx) + 'static) -> Self {
         self.deny = Some(TxHandler::new(f));
@@ -331,6 +262,21 @@ impl DecisionCard {
     pub fn can_approve(&self) -> bool {
         let chosen = self.selected.as_deref().is_some_and(|id| self.candidates.iter().any(|c| c.id == id));
         self.settle_ready != Some(false) && (chosen || self.candidates.is_empty())
+    }
+
+    /// Whether a press on approve focuses and arms ([`Self::on_focus_arm`]) instead of answering.
+    pub fn arms_on_approve(&self) -> bool {
+        self.unfocused && self.focus_arm.is_some()
+    }
+
+    /// The fact labels' column: the widest label in [`Paint::description`], held inside
+    /// [`FACT_LABEL_RANGE`]; the middle of the old fixed column with no facts to measure.
+    pub fn fact_label_width(&self, p: Paint) -> f32 {
+        let widest = self.facts.iter().map(|(label, ..)| rune::text::measure(label, &[], p.description(), None).0.ceil());
+        match widest.filter(|w| w.is_finite()).reduce(f32::max) {
+            Some(w) => w.clamp(FACT_LABEL_RANGE.0, FACT_LABEL_RANGE.1),
+            None => FACT_LABEL_W,
+        }
     }
 
     /// The card lit as its [`Self::level`] surface, to float on its own.
@@ -392,6 +338,7 @@ impl DecisionCard {
             let copy = text(copy).key("copy").font(p.meta()).color(p.muted());
             row().key("facts-label").mx(m.row_px).gap(5.0).center_y().a11y_hidden().child(check).child(copy)
         });
+        let label_w = self.fact_label_width(p);
         let list = col().key("facts").w_full().role("list").label(said);
         let mut card = surface::apply(list, p, SurfaceLevel::Card, m.radii.lg);
         for (index, (label, value, mono)) in self.facts.drain(..).enumerate() {
@@ -399,7 +346,7 @@ impl DecisionCard {
                 card = card.child(hairline(p, ground, format!("fact-sep-{index}")));
             }
             let said = format!("{label}: {value}");
-            let label = text(label).key("label").font(p.description()).color(p.muted()).w(FACT_LABEL_W).truncate();
+            let label = text(label).key("label").font(p.description()).color(p.muted()).w(label_w).truncate();
             let value = text(value).key("value").font(if mono { p.mono() } else { p.row_title() }).color(p.text());
             let value = value.grow(1.0).shrink().min_w(0.0).wrap();
             let fact = row().key(format!("fact-{index}")).role("listitem").label(said).w_full().px(m.row_px).py(8.0);
@@ -429,18 +376,25 @@ impl DecisionCard {
     }
 
     fn actions(&mut self, p: Paint, can_approve: bool) -> Option<Vec<El>> {
-        if self.approve.is_none() && self.deny.is_none() {
+        if self.approve.is_none() && self.deny.is_none() && self.extras.is_empty() {
             return None;
         }
         let deny_label = self.deny_label.take().unwrap_or_else(|| "Deny".to_owned());
         let deny = self.deny.clone().map(|press| Button::new(deny_label).key("deny").on_press_handler(press).build(p));
+        let arm = self.arms_on_approve().then(|| self.focus_arm.take()).flatten();
         let approve = self.approve.take().map(|press| {
             let label = self.approve_label.take().unwrap_or_else(|| "Approve".to_owned());
             let button = Button::new(label).key("approve").tone(self.approve_tone.unwrap_or(ButtonTone::Primary));
-            let button = button.disabled(!can_approve).on_press_handler(press).build(p);
-            if self.settle_ready == Some(false) { button.description("Available in a moment.") } else { button }
+            match arm {
+                // Pressable while unfocused: the press focuses and arms, the next one answers.
+                Some(arm) => button.on_press_handler(arm).build(p).description("Activates the prompt first."),
+                None => {
+                    let button = button.disabled(!can_approve).on_press_handler(press).build(p);
+                    if self.settle_ready == Some(false) { button.description("Available in a moment.") } else { button }
+                }
+            }
         });
-        Some(deny.into_iter().chain(approve).collect())
+        Some(deny.into_iter().chain(self.extras.drain(..)).chain(approve).collect())
     }
 }
 

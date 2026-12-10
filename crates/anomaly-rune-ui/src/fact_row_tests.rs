@@ -286,3 +286,112 @@ fn the_countdown_reads_its_seconds_and_turns_to_warning() {
     let p = Paint::new(true, DensityProfile::Utility, 2.0);
     assert_eq!(warned, p.tone_mark(Tone::Warning));
 }
+// ---------------------------------------------------------------------------------------------
+// A caller's own copy step, and a secure field.
+
+#[derive(Default)]
+struct Vault {
+    revealed: bool,
+    /// What the custom handler writes: `None` writes nothing and only logs.
+    rewrite: Option<String>,
+    logged: Vec<String>,
+    copy: CopyButtonState,
+    edit: rune::TextEdit,
+    secure: bool,
+}
+
+fn vault_view(s: &Vault, cx: &mut Cx<Vault>) -> El {
+    let p = Paint::new(true, DensityProfile::Utility, cx.env().scale);
+    let mut row = SecretRow::new("secret", "API key", SECRET, s.revealed)
+        .on_toggle(|h: &mut Vault, on| h.revealed = on)
+        .copy_with(&s.copy, |h: &mut Vault| &mut h.copy, |h: &mut Vault, secret, tx| {
+            h.logged.push(secret.to_owned());
+            if let Some(text) = h.rewrite.clone() {
+                let _held = tx.copy_secret(text, std::time::Duration::from_secs(30));
+            }
+        });
+    if s.secure {
+        row = row.secure_edit(&s.edit);
+    }
+    col().key("root").padding(20.0).child(SettingsCard::new("card").row(row.build(p)).build(p))
+}
+
+fn vault(clip: &rune::clipboard::MemoryClipboard, rewrite: Option<&str>, secure: bool) -> Runtime<Vault> {
+    let spec = AppSpec::new("vault", (480.0, 240.0), Vault::default, vault_view);
+    let mut rt = App::new(spec).headless_runtime((480.0, 240.0), Env::new(true, 2.0));
+    rt.use_clipboard(clip);
+    let rewrite = rewrite.map(str::to_owned);
+    rt.update(move |s, _| {
+        s.rewrite = rewrite;
+        s.secure = secure;
+        s.edit = rune::TextEdit::new(SECRET);
+    });
+    rt.frame(0.0);
+    rt
+}
+
+fn vault_at(rt: &Runtime<Vault>, path: &str) -> rune::ElementInfo {
+    let path = format!("root/card/{path}");
+    match rt.elements().into_iter().find(|e| e.path == path) {
+        Some(found) => found,
+        None => panic!("nothing at {path}"),
+    }
+}
+
+fn vault_press(rt: &mut Runtime<Vault>, path: &str, t: f64) {
+    let r = vault_at(rt, path).rect;
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(t);
+}
+
+#[test]
+fn a_custom_copy_handler_replaces_the_default_write_and_keeps_the_checkmark() {
+    let clip = rune::clipboard::memory();
+    let mut rt = vault(&clip, Some("from-the-daemon"), false);
+    assert!(!rt.state.copy.is_copied());
+    vault_press(&mut rt, "secret/actions/copy", 0.1);
+    assert_eq!(rt.state.logged, [SECRET], "the handler gets the real secret, once");
+    assert_eq!(clipboard(&clip).as_deref(), Some("from-the-daemon"), "its own write, last in the change, wins");
+    assert!(rt.state.copy.is_copied(), "the button still flips to its checkmark");
+    assert!(!rt.state.revealed, "copying never reveals");
+    assert_eq!(vault_at(&rt, "secret/words/value").text.as_deref(), Some(MASK));
+}
+
+#[test]
+fn a_handler_that_only_logs_keeps_the_concealed_copy() {
+    let clip = rune::clipboard::memory();
+    let mut rt = vault(&clip, None, false);
+    vault_press(&mut rt, "secret/actions/copy", 0.1);
+    assert_eq!(rt.state.logged, [SECRET]);
+    assert_eq!(clipboard(&clip).as_deref(), Some(SECRET), "the row's concealed write stands");
+    assert!(rt.state.copy.is_copied());
+    let state = CopyButtonState::new();
+    let row = SecretRow::new("s", "Key", "sk-1", false).copy_with(&state, |h: &mut Vault| &mut h.copy, |_: &mut Vault, _, _| {});
+    assert_eq!(row.copies(), Some("sk-1"));
+}
+
+#[test]
+fn a_secure_field_never_puts_the_secret_in_a_text_node() {
+    let clip = rune::clipboard::memory();
+    let mut rt = vault(&clip, None, true);
+    let leaks = |rt: &Runtime<Vault>| {
+        rt.elements().into_iter().any(|e| {
+            e.text.as_deref().is_some_and(|t| t.contains("ABCD")) || e.label.as_deref().is_some_and(|t| t.contains("ABCD"))
+        })
+    };
+    assert!(!leaks(&rt), "masked: nothing on screen or in the tree carries it");
+    let _ = vault_at(&rt, "secret/words/value");
+    vault_press(&mut rt, "secret/actions/reveal", 0.1);
+    assert!(rt.state.revealed);
+    assert!(!rt.elements().into_iter().any(|e| e.text.as_deref() == Some(SECRET)), "revealed, still no plain text node");
+    vault_press(&mut rt, "secret/actions/copy", 0.2);
+    assert_eq!(clipboard(&clip).as_deref(), Some(SECRET), "the copy button still copies it whole");
+    for dark in [false, true] {
+        for revealed in [false, true] {
+            let p = Paint::new(dark, DensityProfile::Vault, 2.0).with_reduced_motion(true);
+            let _ = SecretRow::new("s", "Key", SECRET, revealed).secure_edit(&rune::TextEdit::new(SECRET)).build(p);
+        }
+    }
+}

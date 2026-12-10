@@ -1,6 +1,7 @@
 use rune::{App, AppSpec, Cx, El, Env, Runtime, col};
 
 use super::*;
+use crate::button::ButtonTone;
 use crate::color::lightness;
 use crate::theme::DensityProfile;
 
@@ -64,6 +65,16 @@ fn every_indicator_and_zone_builds_in_both_appearances() {
                 .build(p);
         }
         let _ = DropZone::new("bare", "Drop a file").build(p);
+        for reduced in [false, true] {
+            let p = p.with_reduced_motion(reduced);
+            let _ = DropZone::new("roll", "Reading file…")
+                .rolling_title("roll-title")
+                .action_key("pick")
+                .action("Choose File…", |_: &mut Host| {})
+                .secondary_action("Cancel", |_: &mut Host| {})
+                .build(p);
+            let _ = DropZone::new("only-secondary", "Drop").secondary_action("Cancel", |_: &mut Host| {}).build(p);
+        }
     }
 }
 
@@ -171,4 +182,82 @@ fn every_tip_gets_a_line() {
     let tips = info(&rt, "tips");
     assert_eq!(tips.role, "list");
     assert!(info(&rt, "tip-0").rect[1] < info(&rt, "tip-1").rect[1], "one line per source, in order");
+}
+#[derive(Default)]
+struct Import {
+    picks: u32,
+    cancels: u32,
+    reading: bool,
+    disabled: bool,
+}
+
+fn import_view(s: &Import, cx: &mut Cx<Import>) -> El {
+    let p = Paint::new(true, DensityProfile::Utility, cx.env().scale);
+    let title = if s.reading { "Reading file…" } else { "Drop passwords to import" };
+    let zone = DropZone::new("import", title)
+        .rolling_title("import-title")
+        .disabled(s.disabled)
+        .action_key("choose-file")
+        .action_tx("Choose File…", |s: &mut Import, _| s.picks += 1)
+        .secondary_action_tx("Cancel", |s: &mut Import, _| s.cancels += 1)
+        .build(p);
+    col().key("root").padding(20.0).child(zone)
+}
+
+fn import_runtime() -> Runtime<Import> {
+    let spec = AppSpec::new("import", (520.0, 420.0), Import::default, import_view);
+    let mut rt = App::new(spec).headless_runtime((520.0, 420.0), Env::new(true, 2.0));
+    rt.frame(0.0);
+    rt
+}
+
+fn import_info(rt: &Runtime<Import>, key: &str) -> Option<rune::ElementInfo> {
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key))
+}
+
+#[test]
+fn the_action_takes_a_custom_key_and_a_quiet_secondary_sits_beside_it() {
+    let mut rt = import_runtime();
+    assert!(import_info(&rt, ACTION_KEY).is_none(), "the custom key replaces the default");
+    let (Some(primary), Some(secondary)) = (import_info(&rt, "choose-file"), import_info(&rt, SECONDARY_ACTION_KEY)) else {
+        panic!("both actions are built");
+    };
+    assert_eq!(primary.label.as_deref(), Some("Choose File…"));
+    assert_eq!(secondary.label.as_deref(), Some("Cancel"));
+    assert!(secondary.rect[0] + secondary.rect[2] <= primary.rect[0] + 0.01, "the quiet one leads");
+    assert!((secondary.rect[1] + secondary.rect[3] / 2.0 - (primary.rect[1] + primary.rect[3] / 2.0)).abs() < 0.5, "one row");
+    let dark = Paint::new(true, DensityProfile::Utility, 2.0);
+    assert_eq!(secondary.fill, ButtonTone::GhostMuted.material(dark).fill, "a quiet ghost button");
+
+    rt.click("choose-file");
+    rt.frame(0.1);
+    rt.click(SECONDARY_ACTION_KEY);
+    rt.frame(0.2);
+    assert_eq!((rt.state.picks, rt.state.cancels), (1, 1));
+
+    rt.update(|s, _| s.disabled = true);
+    rt.frame(0.3);
+    for key in ["choose-file", SECONDARY_ACTION_KEY] {
+        let Some(button) = import_info(&rt, key) else { panic!("{key} stays built") };
+        assert!(!button.focusable, "{key}: a disabled zone turns both actions off");
+    }
+    rt.click("choose-file");
+    rt.click(SECONDARY_ACTION_KEY);
+    rt.frame(0.4);
+    assert_eq!((rt.state.picks, rt.state.cancels), (1, 1), "neither answers while disabled");
+}
+
+#[test]
+fn a_rolling_title_rolls_the_new_phase_in_place() {
+    let mut rt = import_runtime();
+    let Some(before) = import_info(&rt, "import-title") else { panic!("the title rolls under its own key") };
+    assert_eq!(before.label.as_deref(), Some("Drop passwords to import"));
+    assert!(import_info(&rt, "title").is_none(), "no plain title beside it");
+    assert_eq!(import_info(&rt, "import").and_then(|z| z.label), Some("Drop passwords to import".to_owned()));
+    rt.update(|s, _| s.reading = true);
+    rt.frame(0.1);
+    rt.frame(1.0);
+    let Some(after) = import_info(&rt, "import-title") else { panic!("still there after the change") };
+    assert_eq!(after.label.as_deref(), Some("Reading file…"));
+    assert!((after.rect[1] - before.rect[1]).abs() < 0.5, "it changes in place");
 }
