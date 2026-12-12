@@ -13,20 +13,20 @@ repository = "https://github.com/anomalyco/anomaly-rune-ui"
 anomaly-rune-ui = { path = "crates/anomaly-rune-ui" }
 # Rune is git-pinned and bumped deliberately. Every Rune crate comes from the same rev, and the
 # `[patch.crates-io]` block below must move with it.
-rune = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3", default-features = false }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3", default-features = false }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d", default-features = false }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d", default-features = false }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
 
 # Cargo does not inherit `[patch.crates-io]` from a git dependency: keep this block identical to
 # Rune's root `Cargo.toml` at the rev above (its vendored winit, wgpu-hal, naga, sctk-adwaita,
 # and parley_engine).
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "5f247285e0524a0dce00b1ab65682428e6e19eb3" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "ef5de8e01e29a7a88af9fdbaf87de48e9380b06d" }
 
 [profile.dev]
 debug = "line-tables-only"
