@@ -447,7 +447,7 @@ pub(super) struct Landing {
 impl Landing {
     pub(super) fn dismissed(&self, tx: &mut Tx) {
         if let Some(key) = &self.trigger {
-            tx.focus(key.clone(), tx.focus_visible());
+            tx.focus(key.clone(), tx.by_keys());
         }
     }
 
@@ -460,7 +460,7 @@ impl Landing {
         } else if self.on_run
             && let Some(key) = &self.trigger
         {
-            tx.return_focus(key.clone(), tx.focus_visible());
+            tx.return_focus(key.clone(), tx.by_keys());
         }
     }
 }

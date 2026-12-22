@@ -12,10 +12,10 @@ repository = "https://github.com/anomalyco/anomaly-rune-ui"
 [workspace.dependencies]
 anomaly-rune-ui = { path = "crates/anomaly-rune-ui" }
 # Rune is git-pinned and bumped deliberately. Every Rune crate comes from the same rev.
-rune = { git = "https://github.com/anomalyco/rune", rev = "f6bb2096449754d227ad8446a5619dc6c21f72a4", default-features = false }
-rune-headless = { git = "https://github.com/anomalyco/rune", rev = "f6bb2096449754d227ad8446a5619dc6c21f72a4" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f6bb2096449754d227ad8446a5619dc6c21f72a4", default-features = false, features = ["extra-widgets"] }
-rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "f6bb2096449754d227ad8446a5619dc6c21f72a4" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "c7f3cc4ab5a883c19514f3d3515e34ef8b67c110", default-features = false }
+rune-headless = { git = "https://github.com/anomalyco/rune", rev = "c7f3cc4ab5a883c19514f3d3515e34ef8b67c110" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "c7f3cc4ab5a883c19514f3d3515e34ef8b67c110", default-features = false, features = ["extra-widgets"] }
+rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "c7f3cc4ab5a883c19514f3d3515e34ef8b67c110" }
 
 [profile.dev]
 debug = "line-tables-only"
